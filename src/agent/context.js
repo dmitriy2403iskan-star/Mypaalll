@@ -30,6 +30,7 @@ export function buildContext(pal, message = '') {
       ? 'Мир: Minecraft Bedrock. У тебя своё тело, как в Java, и все те же умения руками: ходишь, копаешь и ставишь блоки, крафтишь (верстак найдёшь/поставишь/скрафтишь), плавишь в печке, дерёшься оружием, ешь, надеваешь броню, отдаёшь и выбрасываешь предметы, пользуешься сундуками, спишь в кровати, строишь в выживании из своих блоков. Команды — только в креативе или если игрок прямо попросил.'
       : 'Мир: Minecraft Bedrock. Ты действуешь командами (телепорт, /fill, /setblock, /give). Добывать блоки руками и крафтить в этом режиме ты не можешь — честно говори об этом.');
   }
+  if (s.edition === 'bedrock' && pal.bot?.permissionProblem?.('mine')) lines.push(`ВАЖНО: ${pal.bot.permissionProblem('mine')}. Пока права не дадут, не пытайся копать, строить и крафтить у верстака — попроси игрока.`);
   lines.push(`Здоровье ${s.health}/20, сытость ${s.food}/20, в руке: ${s.heldItem || 'ничего'}, режим игры: ${s.gameMode}`);
   if (pal.mode) lines.push(`Фоновый режим: ${pal.mode.type} → ${pal.mode.player}`);
   lines.push(`\n# ${modePrompt(pal.gameMode, s.edition === 'bedrock' ? 'bedrock' : 'java')}\n`);

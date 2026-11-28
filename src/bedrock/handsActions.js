@@ -5,6 +5,12 @@ import { fmt } from '../building/executor.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const handsReady = (pal) => Boolean(pal.bot?.hands && pal.bot?.nativeReady);
+
+/** Проверка прав мира перед действием: Посетителю сервер молча не даёт ломать/ставить/открывать. */
+export function needPermission(pal, what) {
+  const why = pal.bot?.permissionProblem?.(what);
+  if (why) throw new ActionError(`Не могу: ${why}.`);
+}
 const AIR = /^(air|cave_air|void_air)$/;
 
 /** Ближайшие блоки по имени (или его части) в загруженном мире вокруг бота. */
@@ -46,6 +52,7 @@ async function approach(pal, pos, range = 3.5) {
 }
 
 export async function collectBlocks(pal, blockName, count) {
+  needPermission(pal, 'mine');
   const body = pal.bot;
   count = Math.min(Math.max(1, Math.round(count || 1)), 64);
   let mined = 0; let lastError = '';
@@ -80,6 +87,7 @@ export async function pickupDrops(pal, near) {
 }
 
 export async function placeOne(pal, item, pos) {
+  needPermission(pal, 'build');
   await approach(pal, pos, 4);
   const ok = await pal.bot.placeBlock(pos, item);
   if (!ok) throw new ActionError('Сервер не подтвердил установку');
@@ -87,6 +95,7 @@ export async function placeOne(pal, item, pos) {
 }
 
 export async function breakOne(pal, pos) {
+  needPermission(pal, 'mine');
   const b = pal.bot.blockAt(pos.x, pos.y, pos.z);
   if (!b || AIR.test(b.name)) return 'Там пусто.';
   await approach(pal, pos);
@@ -198,7 +207,7 @@ export async function craftItem(pal, item, count = 1, { noTable = false } = {}) 
         const best = (cands.length ? cands : list).sort((a, b) => total(a) - total(b))[0];
         throw new ActionError(`Не хватает материалов для ${name}: ${fmt(cr.missingFor(best))}. Инвентарь: ${fmt(body.inventory.summary())}`);
       }
-      if (cr.needsTable(r) && !usedTable) { await ensureTable(pal); usedTable = true; }
+      if (cr.needsTable(r) && !usedTable) { needPermission(pal, 'openContainers'); await ensureTable(pal); usedTable = true; }
       let res = cr.silent ? { ok: false, error: 'timeout' } : await cr.craftOnce(r, 1, { table: cr.needsTable(r) });
       // старые сервера (1.16) молчат на запросы инвентаря — крафтим командами, если у бота есть права
       if (!res.ok && /timeout/.test(res.error) && !/ok/.test(res.error)) { cr.silent = true; res = await craftByCommands(pal, r); }
@@ -273,6 +282,7 @@ export async function fight(pal, entity, { timeoutMs = 30000 } = {}) {
 }
 
 export async function attackTarget(pal, target) {
+  needPermission(pal, 'attackMobs');
   const body = pal.bot;
   const e = findEntity(body, target);
   if (!e) throw new ActionError(`Рядом нет ${target}.`);
@@ -366,6 +376,7 @@ async function openNearest(pal, what) {
 const KEEP = /pickaxe|_axe|sword|shovel|hoe|helmet|chestplate|leggings|boots|shield/;
 
 export async function storeInChest(pal, item, count) {
+  needPermission(pal, 'openContainers');
   const body = pal.bot; const cr = body.crafting; const inv = body.inventory;
   const chest = await openNearest(pal, 'chest') || await openNearest(pal, 'barrel');
   if (!chest) throw new ActionError('Рядом нет сундука.');
@@ -393,6 +404,7 @@ export async function storeInChest(pal, item, count) {
 }
 
 export async function takeFromChest(pal, item, count = 1) {
+  needPermission(pal, 'openContainers');
   const body = pal.bot; const cr = body.crafting; const inv = body.inventory;
   const chest = await openNearest(pal, 'chest') || await openNearest(pal, 'barrel');
   if (!chest) throw new ActionError('Рядом нет сундука.');
@@ -421,6 +433,7 @@ const FUELS = [['coal', 8], ['charcoal', 8], ['coal_block', 80], ['blaze_rod', 1
 
 /** Переплавить в печке (как smelt_item в Java). */
 export async function smeltItem(pal, item, count = 1) {
+  needPermission(pal, 'openContainers');
   const body = pal.bot; const cr = body.crafting; const inv = body.inventory;
   const name = String(item).replace(/^minecraft:/, '');
   const have = inv.count(name);

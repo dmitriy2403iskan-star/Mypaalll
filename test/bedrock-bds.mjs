@@ -40,6 +40,7 @@ try {
   const alex = await connect('Alex');
   results.spawn = true;
   results.gameMode = alex.gameMode;
+  results.permissions = alex.permissions;
   results.position = alex.snapshot().position;
   log('Alex в мире', JSON.stringify(results.position), 'режим', alex.gameMode);
 

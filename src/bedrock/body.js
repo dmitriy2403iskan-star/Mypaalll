@@ -133,6 +133,20 @@ export class BedrockBody extends EventEmitter {
       this.setGameMode(p.player_gamemode === 'fallback' ? p.world_gamemode : p.player_gamemode);
     });
     c.on('set_player_game_type', (p) => this.setGameMode(p.gamemode === 'fallback' ? this.worldGameMode : p.gamemode));
+    // права в мире: Посетитель не может ломать/ставить/открывать сундуки даже в выживании
+    c.on('start_game', (p) => this.setPermissions({ level: p.permission_level }));
+    c.on('update_abilities', (p) => {
+      if (this.uniqueId !== undefined && String(p.entity_unique_id) !== String(this.uniqueId)) return;
+      const base = (p.abilities || []).find((l) => l.type === 'base') || p.abilities?.[0];
+      // флаг действует, только если задан в слое (allowed); значение — в enabled
+      const flags = {};
+      for (const [k, on] of Object.entries(base?.allowed || {})) if (on) flags[k] = Boolean(base.enabled?.[k]);
+      this.setPermissions({ level: p.permission_level, flags });
+    });
+    c.on('adventure_settings', (p) => {
+      if (p.user_id !== undefined && this.uniqueId !== undefined && String(p.user_id) !== String(this.uniqueId)) return;
+      this.setPermissions({ level: p.permission_level, flags: p.action_permissions });
+    });
     c.on('spawn', () => this.emit('spawn'));
     c.on('text', (p) => this.onText(p));
     c.on('move_player', (p) => this.onMove(p.runtime_id, p.position));
@@ -192,6 +206,31 @@ export class BedrockBody extends EventEmitter {
     this.players.delete(profile.name);
     this.username = profile.name;
     this.emit('netlog', `в игре мой ник: ${profile.name}`);
+  }
+
+  /** Права бота в мире (уровень и разрешённые действия). Событие 'permissions' при изменении. */
+  setPermissions({ level, flags }) {
+    const names = ['visitor', 'member', 'operator', 'custom'];
+    const lvl = typeof level === 'number' ? names[level] ?? String(level) : (level ?? this.permissions?.level);
+    const has = (k) => (flags && typeof flags === 'object' && k in flags ? Boolean(flags[k]) : undefined);
+    const next = {
+      level: lvl,
+      mine: has('mine') ?? (lvl === 'visitor' ? false : this.permissions?.mine ?? true),
+      build: has('build') ?? (lvl === 'visitor' ? false : this.permissions?.build ?? true),
+      openContainers: has('open_containers') ?? (lvl === 'visitor' ? false : this.permissions?.openContainers ?? true),
+      attackMobs: has('attack_mobs') ?? (lvl === 'visitor' ? false : this.permissions?.attackMobs ?? true),
+    };
+    const changed = JSON.stringify(next) !== JSON.stringify(this.permissions);
+    this.permissions = next;
+    if (changed) this.emit('permissions', next);
+  }
+
+  /** null — можно; иначе объяснение, чего не хватает по правам. */
+  permissionProblem(what = 'mine') {
+    const p = this.permissions;
+    if (!p || p[what] !== false) return null;
+    const title = { visitor: 'Посетитель', member: 'Участник', operator: 'Оператор', custom: 'особые' }[p.level] || p.level;
+    return `в этом мире у меня права «${title}» — мне запрещено ${{ mine: 'ломать блоки', build: 'ставить блоки', openContainers: 'открывать сундуки, верстак и печь', attackMobs: 'бить мобов' }[what]}. Дай мне права «Участник»: пауза → значок игроков → мой ник → «Участник»`;
   }
 
   setGameMode(raw) {
@@ -333,6 +372,7 @@ export class BedrockBody extends EventEmitter {
       food: Math.round(this.food),
       dimension: this.dimension,
       gameMode: this.gameMode,
+      permissions: this.permissions?.level,
       time: '—',
       heldItem: this.inventory ? this.inventory.nameOf(this.inventory.held()) : null,
       inventory: this.inventory ? this.inventory.summary() : {},

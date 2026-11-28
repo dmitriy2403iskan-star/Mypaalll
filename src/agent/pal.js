@@ -111,6 +111,14 @@ export class Pal extends EventEmitter {
       this.log('system', `Подключаюсь к ${target}...`);
       bot = new BedrockBody({ username: this.profile.name, host: b.host || mc.host, port: b.port || 19132, auth: b.auth || 'offline', version: b.version || undefined, realm: b.realm || undefined, transport: b.transport, friend: b.friend });
       bot.on('netlog', (text) => this.log('system', `Сеть: ${text}`));
+      // права в мире: Посетитель «машет рукой», но ничего не может — сразу говорим, что исправить
+      bot.on('permissions', (p) => {
+        this.log('system', `Права в мире: ${p.level}; ломать ${p.mine ? 'да' : 'НЕТ'}, ставить ${p.build ? 'да' : 'НЕТ'}, сундуки/верстак ${p.openContainers ? 'да' : 'НЕТ'}, бить мобов ${p.attackMobs ? 'да' : 'НЕТ'}`);
+        if (!p.mine || !p.build) {
+          const why = bot.permissionProblem(p.mine ? 'build' : 'mine');
+          setTimeout(() => { if (!bot.ended && this.status === 'online') this.say(`Не смогу добывать и строить: ${why}.`); }, 3000);
+        }
+      });
       // ошибки «тела» (мир, ходьба, руки): без этого бот ломается молча. Первые 20, чтобы не забить журнал
       let bodyErrors = 0;
       bot.on('flayerError', (e) => { if (++bodyErrors <= 20) this.log('error', `Тело: ${e.message}`.slice(0, 600)); });
