@@ -210,12 +210,14 @@ export class Hands {
       if (mode.startsWith('auth')) await this.digAuth(p, face, t, creative);
       else await this.digLegacy(p, face, t);
       if (await this.waitBlock(pos, (b) => /air/.test(b.name), 1500)) {
+        if (this.goodDig !== mode.replace('-slow', '')) this.body.emit('netlog', `ломание блоков: работает способ «${mode}»`);
         this.goodDig = mode.replace('-slow', '');
         if (slow) this.slowDig = true;
         return true;
       }
       if (this.body.ended) return false;
     }
+    this.body.emit('flayerError', new Error(`сервер не дал сломать ${block.name} (${p.x} ${p.y} ${p.z}); пробовал: ${order.join(', ')}; флаг серверного ломания ${this.serverAuthBreaking}, режим ${this.body.gameMode}, в руке ${this.inv.nameOf(this.inv.held()) || 'ничего'}, расчёт ${Math.round(ms)} мс`));
     return false;
   }
 
