@@ -1,0 +1,102 @@
+name: Windows установщик
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'docs/**', 'android/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Зависимости (без dev)
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Папка программы
+        shell: pwsh
+        run: |
+          $out = "build/win"
+          New-Item -ItemType Directory -Force "$out/app", "$out/node" | Out-Null
+          foreach ($p in 'package.json','src','public','stubs','node_modules') { Copy-Item $p "$out/app/" -Recurse }
+          Copy-Item windows/MyPal.vbs, windows/MyPal-console.cmd, windows/MyPal-stop.cmd $out
+          # своя Node.js той же версии, что и при сборке, — на ноутбуке ничего ставить не нужно
+          $v = node -p "process.version"
+          Invoke-WebRequest "https://nodejs.org/dist/$v/win-x64/node.exe" -OutFile "$out/node/node.exe"
+          & "$out/node/node.exe" -v
+          "{0:N0} МБ" -f ((Get-ChildItem $out -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Проверка: программа запускается из папки
+        shell: pwsh
+        run: |
+          $env:DATA_DIR = "$env:RUNNER_TEMP/mypal-data"
+          $p = Start-Process -FilePath "build/win/node/node.exe" -ArgumentList "--no-warnings=ExperimentalWarning","src/index.js" -WorkingDirectory "build/win/app" -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep 1
+            try { $r = Invoke-WebRequest "http://localhost:3000/api/versions" -UseBasicParsing; if ($r.StatusCode -eq 200) { $ok = $true; $r.Content } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "панель не ответила" }
+
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Сборка установщика
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.4.${{ github.run_number }}" windows/mypal.iss
+          Get-Item build/installer/MyPal-Setup.exe | Select-Object Name, Length
+
+      - name: Проверка: тихая установка и запуск
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\MyPalInstall"
+          Start-Process build/installer/MyPal-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait
+          if (-not (Test-Path "$dir\node\node.exe")) { throw "не установилось" }
+          $env:DATA_DIR = "$env:RUNNER_TEMP/mypal-data2"
+          $p = Start-Process -FilePath "$dir\node\node.exe" -ArgumentList "--no-warnings=ExperimentalWarning","src/index.js" -WorkingDirectory "$dir\app" -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep 1
+            try { $r = Invoke-WebRequest "http://localhost:3000/" -UseBasicParsing; if ($r.StatusCode -eq 200) { $ok = $true } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "установленная программа не открыла панель" }
+          "Установка и запуск: OK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mypal-windows
+          path: build/installer/MyPal-Setup.exe
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: win-${{ github.run_number }}
+          name: MyPal для Windows №${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: false
+          body: |
+            **Установщик для ноутбука/ПК с Windows 10/11 (64-бит).** Версии Minecraft: Java 1.16.5 – 26.1 · Bedrock 1.16.201 – 1.26.60.
+
+            1. Скачай `MyPal-Setup.exe` и запусти. Права администратора не нужны, Node.js ставить не надо — всё внутри.
+               Windows может показать «Система Windows защитила ваш компьютер» — нажми «Подробнее» → «Выполнить в любом случае» (у установщика нет платной подписи).
+            2. Ярлык **MyPal** на рабочем столе запускает бота и открывает панель в браузере (http://localhost:3000).
+            3. **MyPal (с журналом)** — то же, но с окном консоли; **Остановить MyPal** — выключить.
+
+            Ключи и настройки хранятся в `%APPDATA%\MyPal` — при обновлении (просто поставь новую версию поверх) они сохраняются.
+            Ветка: `${{ github.ref_name }}`, коммит `${{ github.sha }}`.
+          files: build/installer/MyPal-Setup.exe
