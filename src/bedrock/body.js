@@ -145,7 +145,8 @@ export class BedrockBody extends EventEmitter {
     });
     c.on('adventure_settings', (p) => {
       if (p.user_id !== undefined && this.uniqueId !== undefined && String(p.user_id) !== String(this.uniqueId)) return;
-      this.setPermissions({ level: p.permission_level, flags: p.action_permissions });
+      // флаги action_permissions в старых версиях разбираются неверно (все «нет») — берём только уровень
+      this.setPermissions({ level: p.permission_level });
     });
     c.on('spawn', () => this.emit('spawn'));
     c.on('text', (p) => this.onText(p));
@@ -212,13 +213,15 @@ export class BedrockBody extends EventEmitter {
   setPermissions({ level, flags }) {
     const names = ['visitor', 'member', 'operator', 'custom'];
     const lvl = typeof level === 'number' ? names[level] ?? String(level) : (level ?? this.permissions?.level);
-    const has = (k) => (flags && typeof flags === 'object' && k in flags ? Boolean(flags[k]) : undefined);
+    // флаги учитываем только как запрет для Посетителя/особых прав: Оператору и Участнику доверяем уровню
+    const trustFlags = lvl !== 'operator' && lvl !== 'member';
+    const has = (k) => (trustFlags && flags && typeof flags === 'object' && k in flags ? Boolean(flags[k]) : undefined);
     const next = {
       level: lvl,
-      mine: has('mine') ?? (lvl === 'visitor' ? false : this.permissions?.mine ?? true),
-      build: has('build') ?? (lvl === 'visitor' ? false : this.permissions?.build ?? true),
-      openContainers: has('open_containers') ?? (lvl === 'visitor' ? false : this.permissions?.openContainers ?? true),
-      attackMobs: has('attack_mobs') ?? (lvl === 'visitor' ? false : this.permissions?.attackMobs ?? true),
+      mine: has('mine') ?? (lvl === 'visitor' ? false : lvl === 'custom' ? this.permissions?.mine ?? true : true),
+      build: has('build') ?? (lvl === 'visitor' ? false : lvl === 'custom' ? this.permissions?.build ?? true : true),
+      openContainers: has('open_containers') ?? (lvl === 'visitor' ? false : lvl === 'custom' ? this.permissions?.openContainers ?? true : true),
+      attackMobs: has('attack_mobs') ?? (lvl === 'visitor' ? false : lvl === 'custom' ? this.permissions?.attackMobs ?? true : true),
     };
     const changed = JSON.stringify(next) !== JSON.stringify(this.permissions);
     this.permissions = next;
