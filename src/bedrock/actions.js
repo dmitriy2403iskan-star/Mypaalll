@@ -114,10 +114,16 @@ async function walkOrTp(pal, target, range, tpCommand, label) {
       }
     }
   }
-  if (!tpCommand) throw new ActionError('Мир ещё не загружен');
+  if (!tpCommand) throw new ActionError(notReady(pal));
   const r = await pal.bot.command(tpCommand);
   if (!r.success) throw new ActionError(`Не получилось: ${r.output}. Нужны читы/оператор.`);
   return `Переместился ${label}.`;
+}
+
+/** Точная причина, почему тело сейчас не может действовать. */
+function notReady(pal) {
+  const why = pal.bot?.bodyProblem?.();
+  return `Тело не готово: ${why || 'мир ещё загружается — подожди пару секунд'}.`;
 }
 
 export default [
@@ -126,7 +132,7 @@ export default [
     description: 'Добыть блоки руками (подойти, сломать, подобрать). Можно часть имени: "log" — любые брёвна. Лучший инструмент из хотбара берётся сам.',
     parameters: { type: 'object', properties: { block: { type: 'string' }, count: { type: 'number' } }, required: ['block'] },
     async run(pal, { block, count = 1 }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен — подожди пару секунд.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       return collectBlocks(pal, String(block).replace(/^minecraft:/, ''), count);
     },
   },
@@ -135,7 +141,7 @@ export default [
     description: 'Скрафтить предмет руками по рецептам сервера: 2x2 в инвентаре, 3x3 у верстака (верстак найдётся рядом, будет поставлен или скрафчен). Примеры: oak_planks, stick, crafting_table, wooden_pickaxe, furnace, torch.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number', description: 'Сколько предметов нужно получить' } }, required: ['item'] },
     async run(pal, { item, count = 1 }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен — подожди пару секунд.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       return craftItem(pal, item, count);
     },
   },
@@ -144,7 +150,7 @@ export default [
     description: 'Поставить блок из инвентаря (хотбара) руками по координатам.',
     parameters: { type: 'object', properties: { block: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }, required: ['block', 'x', 'y', 'z'] },
     async run(pal, { block, x, y, z }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       return placeOne(pal, block, { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) });
     },
   },
@@ -153,7 +159,7 @@ export default [
     description: 'Сломать блок руками по координатам.',
     parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }, required: ['x', 'y', 'z'] },
     async run(pal, { x, y, z }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       return breakOne(pal, { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) });
     },
   },
@@ -162,7 +168,7 @@ export default [
     description: 'Найти ближайшие блоки нужного типа и вернуть координаты.',
     parameters: { type: 'object', properties: { block: { type: 'string' } }, required: ['block'] },
     async run(pal, { block }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       const { findBlocksNear } = await import('./handsActions.js');
       const list = findBlocksNear(pal.bot, String(block), 24, 5);
       return list.length ? list.map((b) => `${b.name} ${b.x} ${b.y} ${b.z}`).join('\n') : `Рядом нет «${block}».`;
@@ -189,7 +195,7 @@ export default [
     description: 'Пройтись и осмотреться в случайном или заданном направлении (пешком).',
     parameters: { type: 'object', properties: { distance: { type: 'number' }, direction: { type: 'string', enum: ['north', 'south', 'east', 'west', 'random'] } } },
     async run(pal, { distance = 30, direction = 'random' }) {
-      if (!canWalk(pal)) throw new ActionError('Мир ещё не загружен — подожди пару секунд.');
+      if (!canWalk(pal)) throw new ActionError(notReady(pal));
       const dirs = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
       let [dx, dz] = dirs[direction] || [];
       if (dx === undefined) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a); }
@@ -311,7 +317,7 @@ export default [
     description: 'Выбросить предметы из инвентаря.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] },
     async run(pal, { item, count }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       const n = await giveTo(pal, null, item, count);
       return `Выбросил ${n} ${item}.`;
     },
@@ -321,7 +327,7 @@ export default [
     description: 'Взять предмет в руку или надеть броню.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, slot: { type: 'string', enum: ['hand', 'off-hand', 'head', 'torso', 'legs', 'feet'] } }, required: ['item'] },
     async run(pal, { item, slot }) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       return equipItem(pal, item, slot);
     },
   },
@@ -330,7 +336,7 @@ export default [
     description: 'Поесть (лучшую еду из инвентаря).',
     parameters: { type: 'object', properties: {} },
     async run(pal) {
-      if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.');
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
       if (pal.bot.food >= 20) return 'Я сыт.';
       const ate = await eatBest(pal);
       if (!ate) throw new ActionError(pal.bot.inventory.count ? 'Нет еды в инвентаре (или сервер не засчитал).' : 'Нет еды.');
@@ -341,37 +347,37 @@ export default [
     name: 'sleep_in_bed',
     description: 'Лечь спать в ближайшую кровать (только ночью).',
     parameters: { type: 'object', properties: {} },
-    async run(pal) { if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.'); return sleepInBed(pal); },
+    async run(pal) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return sleepInBed(pal); },
   },
   {
     name: 'attack',
     description: 'Атаковать ближайшее существо по имени (zombie, cow, skeleton...) или "hostile" — ближайшего враждебного моба.',
     parameters: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] },
-    async run(pal, { target }) { if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.'); return attackTarget(pal, target); },
+    async run(pal, { target }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return attackTarget(pal, target); },
   },
   {
     name: 'store_in_chest',
     description: 'Положить предметы в ближайший сундук. item="all" — всё, кроме инструментов, брони и еды.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] },
-    async run(pal, { item, count }) { if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.'); return storeInChest(pal, item, count); },
+    async run(pal, { item, count }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return storeInChest(pal, item, count); },
   },
   {
     name: 'take_from_chest',
     description: 'Взять предметы из ближайшего сундука. Без item — просто посмотреть содержимое.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } } },
-    async run(pal, { item, count = 1 }) { if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.'); return takeFromChest(pal, item, count); },
+    async run(pal, { item, count = 1 }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return takeFromChest(pal, item, count); },
   },
   {
     name: 'smelt_item',
     description: 'Переплавить предметы в печке (raw_iron → iron_ingot, sand → glass, beef → cooked_beef, cobblestone → stone). Печь найдётся рядом, будет поставлена или скрафчена.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] },
-    async run(pal, { item, count = 1 }) { if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.'); return smeltItem(pal, item, count); },
+    async run(pal, { item, count = 1 }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return smeltItem(pal, item, count); },
   },
   {
     name: 'pickup_items',
     description: 'Подобрать лежащие на земле предметы вокруг.',
     parameters: { type: 'object', properties: { radius: { type: 'number' } } },
-    async run(pal, { radius = 16 }) { if (!handsReady(pal)) throw new ActionError('Мир ещё не загружен.'); return pickupItems(pal, Math.min(32, radius)); },
+    async run(pal, { radius = 16 }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return pickupItems(pal, Math.min(32, radius)); },
   },
   {
     name: 'build_house',
