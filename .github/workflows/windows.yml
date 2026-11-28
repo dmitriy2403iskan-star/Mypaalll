@@ -39,7 +39,7 @@ jobs:
           & "$out/node/node.exe" -v
           "{0:N0} МБ" -f ((Get-ChildItem $out -Recurse | Measure-Object Length -Sum).Sum / 1MB)
 
-      - name: Проверка: программа запускается из папки
+      - name: "Проверка: программа запускается из папки"
         shell: pwsh
         run: |
           $env:DATA_DIR = "$env:RUNNER_TEMP/mypal-data"
@@ -61,7 +61,7 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.4.${{ github.run_number }}" windows/mypal.iss
           Get-Item build/installer/MyPal-Setup.exe | Select-Object Name, Length
 
-      - name: Проверка: тихая установка и запуск
+      - name: "Проверка: тихая установка и запуск"
         shell: pwsh
         run: |
           $dir = "$env:RUNNER_TEMP\MyPalInstall"
