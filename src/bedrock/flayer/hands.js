@@ -195,30 +195,56 @@ export class Hands {
     const face = this.faceToward(pos);
     this.movement.lookAt({ x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 });
     const creative = this.body.gameMode === 'creative';
-    const ms = breakTime(this.world.registry, block.name, this.inv.nameOf(this.inv.held()), creative);
+    let ms = breakTime(this.world.registry, block.name, this.inv.nameOf(this.inv.held()), creative);
+    if (this.slowDig && Number.isFinite(ms)) ms = ms * 1.6 + 400;
     if (!Number.isFinite(ms)) throw new Error(`${block.name} не ломается`);
     const p = { x: pos.x, y: pos.y, z: pos.z };
-
-    if (this.serverAuthBreaking) {
-      // сервер сам считает время: шлём действия внутри player_auth_input
-      this.movement.blockActions.push({ action: creative ? 'creative_player_destroy_block' : 'start_break', position: p, face });
-      const ticks = Math.ceil(ms / 50) + 2;
-      for (let t = 0; t < ticks; t++) {
-        await sleep(50);
-        this.movement.blockActions.push({ action: 'continue_break', position: p, face });
-        if (t % 5 === 0) this.swing();
+    // два способа ломания: сервер считает сам (block_action в player_auth_input) или клиент сообщает «сломал».
+    // Флаг из start_game у мира с телефона бывает неточным — пробуем оба, удачный запоминаем
+    const order = this.goodDig ? [this.goodDig, this.goodDig === 'auth' ? 'legacy' : 'auth'] : (this.serverAuthBreaking ? ['auth', 'legacy'] : ['legacy', 'auth']);
+    // последний вариант — медленнее: сервер отклоняет ломание, закончившееся раньше положенного времени
+    order.push(`${order[0]}-slow`);
+    for (const mode of order) {
+      const slow = mode.endsWith('-slow');
+      const t = slow ? ms * 1.6 + 400 : ms;
+      if (mode.startsWith('auth')) await this.digAuth(p, face, t, creative);
+      else await this.digLegacy(p, face, t);
+      if (await this.waitBlock(pos, (b) => /air/.test(b.name), 1500)) {
+        this.goodDig = mode.replace('-slow', '');
+        if (slow) this.slowDig = true;
+        return true;
       }
-      this.movement.blockActions.push({ action: 'predict_break', position: p, face }, { action: 'stop_break', position: p, face });
-    } else {
-      const pa = (action) => this.body.client.queue('player_action', { runtime_entity_id: this.body.runtimeId, action, position: p, result_position: p, face });
-      pa('start_break');
-      const end = Date.now() + ms + 100;
-      while (Date.now() < end) { await sleep(250); pa('crack_break'); this.swing(); }
-      pa('stop_break');
-      this.useItem({ action_type: 'break_block', block_position: p, face, block_runtime_id: this.runtimeIdOf(p) });
+      if (this.body.ended) return false;
     }
-    return this.waitBlock(pos, (b) => /air/.test(b.name), 3000);
+    return false;
   }
+
+  /** Ломание, которое считает сервер: start/continue/stop внутри player_auth_input. */
+  async digAuth(p, face, ms, creative) {
+    this.movement.blockActions.push({ action: creative ? 'creative_player_destroy_block' : 'start_break', position: p, face });
+    const ticks = Math.ceil(ms / 50) + 2;
+    for (let t = 0; t < ticks; t++) {
+      await sleep(50);
+      this.movement.blockActions.push({ action: 'continue_break', position: p, face });
+      if (t % 5 === 0) this.swing();
+    }
+    this.movement.blockActions.push({ action: 'predict_break', position: p, face }, { action: 'stop_break', position: p, face });
+  }
+
+  /** Ломание по-старому: клиент сам отсчитывает время и сообщает «сломал» (break_block). */
+  async digLegacy(p, face, ms) {
+    const modern = this.viaAuthInput();
+    // в новых версиях действия игрока идут внутри player_auth_input, отдельный player_action сервер не слушает
+    const pa = (action) => (modern
+      ? this.movement.blockActions.push({ action, position: p, face })
+      : this.body.client.queue('player_action', { runtime_entity_id: this.body.runtimeId, action, position: p, result_position: p, face }));
+    pa('start_break');
+    const end = Date.now() + ms + 100;
+    while (Date.now() < end) { await sleep(250); pa(modern ? 'continue_break' : 'crack_break'); this.swing(); }
+    pa('stop_break');
+    this.useItem({ action_type: 'break_block', block_position: p, face, block_runtime_id: this.runtimeIdOf(p) });
+  }
+
 
   /** Поставить блок из хотбара/инвентаря рядом с опорным блоком. target — куда ставим. */
   async place(target, itemName) {
