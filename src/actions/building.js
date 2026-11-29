@@ -2,6 +2,7 @@
 import { ActionError, Vec3, isAir, placeAt } from './util.js';
 import { house, simple, custom } from '../building/blueprints.js';
 import { resolveOrigin, analyze, execute, fmt } from '../building/executor.js';
+import { designFor, designReport, DESIGN_PARAMS, DESIGN_DESCRIPTION } from '../building/design.js';
 
 const POS = {
   x: { type: 'number', description: 'Угол постройки X (необязательно: по умолчанию перед ботом)' },
@@ -32,6 +33,22 @@ async function run(pal, plan, args, title) {
 }
 
 export default [
+  {
+    name: 'design_build',
+    description: DESIGN_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: { ...DESIGN_PARAMS, remember_as: { type: 'string' }, ...POS },
+      required: ['request'],
+    },
+    async run(pal, args) {
+      let d;
+      try { d = await designFor(pal, args); } catch (e) { throw new ActionError(`Проект не получился: ${e.message}`); }
+      const report = designReport(d, { withViews: args.dry_run });
+      const res = await run(pal, d.plan, args, 'Постройка');
+      return `${report}\n${res}`;
+    },
+  },
   {
     name: 'build_house',
     description: `Построить дом по параметрам. Переводи просьбу игрока в параметры:
@@ -90,7 +107,7 @@ export default [
   },
   {
     name: 'build_custom',
-    description: `Построить что угодно по своему чертежу (когда параметров build_house не хватает: башня с зубцами, мост, беседка, ферма, необычный дом).
+    description: `Низкоуровневый чертёж по слоям — только если игрок САМ дал точную схему. Для мельниц, башен, замков и любых необычных построек используй design_build.
 layers — слои снизу вверх; каждый слой — массив строк (строка = ряд по z, символ = блок по x).
 legend — что значит символ, массив строк вида "P=oak_planks", например ["P=oak_planks","G=glass_pane","L=oak_log","D=oak_door"].
 "." или пробел — не трогать, "-" — выкопать/очистить. base_y — высота первого слоя относительно земли (например -3 для подвала).

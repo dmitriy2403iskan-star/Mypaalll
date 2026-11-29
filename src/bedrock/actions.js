@@ -3,6 +3,7 @@
 import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
 import { fmt } from '../building/executor.js';
+import { designFor, designReport, DESIGN_PARAMS, DESIGN_DESCRIPTION } from '../building/design.js';
 import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
 import { getCreative, findBlocksNear as findNear } from './handsActions.js';
@@ -568,8 +569,23 @@ export default [
     async run(pal, args) { return build(pal, simple(args.type, args), args, 'Постройка'); },
   },
   {
+    name: 'design_build',
+    description: DESIGN_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      properties: { ...DESIGN_PARAMS, ...BUILD_POS, use_commands: { type: 'boolean', description: 'Быстро командами (если есть читы и опка)' } },
+      required: ['request'],
+    },
+    async run(pal, args) {
+      let d;
+      try { d = await designFor(pal, args); } catch (e) { throw new ActionError(`Проект не получился: ${e.message}`); }
+      const res = await build(pal, d.plan, args, 'Постройка');
+      return `${designReport(d, { withViews: args.dry_run })}\n${res}`;
+    },
+  },
+  {
     name: 'build_custom',
-    description: 'Построить по своему чертежу: layers — слои снизу вверх (строки = z, символы = x), legend — ["P=oak_planks", ...], "." — не трогать, "-" — очистить.',
+    description: 'Только если игрок сам дал точную схему (для мельниц, башен и т.п. — design_build). Построить по чертежу: layers — слои снизу вверх (строки = z, символы = x), legend — ["P=oak_planks", ...], "." — не трогать, "-" — очистить.',
     parameters: {
       type: 'object',
       properties: { layers: { type: 'array', items: { type: 'array', items: { type: 'string' } } }, legend: { type: 'array', items: { type: 'string' } }, base_y: { type: 'number' }, name: { type: 'string' }, ...BUILD_POS },

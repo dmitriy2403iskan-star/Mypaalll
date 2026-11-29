@@ -18,7 +18,7 @@ export const MODES = {
     say: 'Я в креативе — блоки беру из инвентаря креатива, строю сразу без добычи.',
     prompt: `Режим: КРЕАТИВ. Любые предметы бесконечны и бесплатны, урона и голода нет.
 - Ничего не добывай и не крафти: нужный предмет бери через get_item (в любом количестве).
-- Стройка: материалы берутся автоматически — сразу вызывай build_house/build_custom без сбора ресурсов. Можно строить крупнее и красивее (стекло, кирпич, кварц, фонари).
+- Стройка: материалы берутся автоматически — сразу вызывай build_house/design_build без сбора ресурсов. Можно строить крупнее и красивее (стекло, кирпич, кварц, фонари).
 - Можешь летать, высота не помеха. Еда и сон не нужны. Мобы тебя не трогают — защищай игрока, только если просят (guard).`,
     blocked: ['collect_blocks', 'craft_item', 'smelt_item', 'eat', 'sleep_in_bed', 'pickup_items', 'plan_crafting'],
     reflex: { eat: false, flee: false, defend: false },
@@ -30,7 +30,7 @@ export const MODES = {
     prompt: `Режим: ПРИКЛЮЧЕНИЕ. Ломать и ставить блоки нельзя (кроме разрешённых картой).
 - Не пытайся строить и копать — честно скажи, что в этом режиме нельзя.
 - Можно: ходить, следовать, охранять, сражаться, торговать предметами, крафтить из того, что есть, пользоваться сундуками.`,
-    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'get_item'],
+    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'design_build', 'get_item'],
     reflex: { eat: true, flee: true, defend: true },
     freeBlocks: false,
   },
