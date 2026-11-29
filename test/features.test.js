@@ -243,3 +243,19 @@ test('Дом из комнат: план, проходы, лестница, ме
   assert.ok(cells.length > 0 && !cells.some((c) => c.y === 4 && c.x <= 5 && c.z <= 5), 'пол спальни = потолок кухни — не сносится');
 });
 
+
+test('Постройки из фигур: валун, статуя, вырез проёма', async () => {
+  const { shapes } = await import('../src/building/shapes.js');
+  const rock = shapes({ parts: [{ shape: 'rock', material: 'stone', radius: 5 }] });
+  assert.ok(rock.ops.length > 100 && rock.ops.every((o) => o.y >= 0 && o.x >= 0 && o.z >= 0), 'валун стоит на земле, угол в 0,0');
+  const statue = shapes({ parts: [
+    { shape: 'stepped_pyramid', material: 'stone_bricks', width: 13 },
+    { shape: 'cone', material: 'oxidized_copper', y: 7, radius: 3.5, top_radius: 2, height: 12 },
+    { shape: 'sphere', material: 'oxidized_copper', y: 19, radius: 2 },
+    { shape: 'line', material: 'gold_block', from: [2, 16, 0], to: [4, 26, 0] },
+  ] });
+  assert.ok(statue.size.h >= 27 && statue.ops.length > 500);
+  const box = shapes({ parts: [{ shape: 'box', material: 'stone', width: 5, height: 3 }, { shape: 'box', material: 'air', width: 1, length: 5, height: 2 }] });
+  assert.equal(box.ops.length, 75 - 10, 'air вырезает');
+  assert.throws(() => shapes({ parts: [{ shape: 'blob' }] }), /Неизвестная фигура/);
+});

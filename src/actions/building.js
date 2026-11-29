@@ -1,6 +1,7 @@
 // Строительство. LLM описывает ЧТО построить (параметры или свой чертёж), а executor решает КАК.
 import { ActionError, Vec3, isAir, placeAt } from './util.js';
 import { house, simple, custom } from '../building/blueprints.js';
+import { shapes, SHAPES_HELP } from '../building/shapes.js';
 import { resolveOrigin, analyze, execute, fmt } from '../building/executor.js';
 
 const POS = {
@@ -111,6 +112,25 @@ legend — что значит символ, массив строк вида "P
       const plan = custom(args);
       if (args.name) plan.summary = `${args.name} (${plan.summary})`;
       return run(pal, plan, args, 'Постройка');
+    },
+  },
+  {
+    name: 'build_shape',
+    description: `Любая постройка из фигур (валун, башня, пирамида, арка, мост, замок, статуя). 3-20 фигур. ${SHAPES_HELP}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        parts: { type: 'array', items: { type: 'object', properties: { shape: { type: 'string' }, material: { type: 'string' } }, required: ['shape'] } },
+        remember_as: { type: 'string' },
+        ...POS,
+      },
+      required: ['parts'],
+    },
+    async run(pal, args) {
+      let plan;
+      try { plan = shapes(args); } catch (e) { throw new ActionError(e.message); }
+      return run(pal, plan, args, `«${args.name || 'Постройка'}»`);
     },
   },
   {

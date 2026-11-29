@@ -2,11 +2,13 @@
 // Нужен мир с читами и бот-оператор. Чертежи построек — те же, что в Java (src/building/blueprints.js).
 import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
+import { shapes, SHAPES_HELP } from '../building/shapes.js';
 import { fmt } from '../building/executor.js';
 import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
 import { getCreative, findBlocksNear as findNear } from './handsActions.js';
 import { roomsPlan, roomBoxes, describeBuilding, findRoom, roomDemolition, itemName, floorTitle } from '../building/rooms.js';
+import { harvestCrops } from './handsActions.js';
 import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight } from './handsActions.js';
 
 // Bedrock: ladder facing_direction 2=north 3=south 4=west 5=east (куда «смотрит» лестница)
@@ -80,7 +82,9 @@ async function build(pal, plan, args, title) {
   }
   // как игрок: руками, блок за блоком (в креативе блоки — из меню креатива). Командами — только если попросили «быстро»
   const canCommand = pal.bot.commandsEnabled !== false && (!pal.bot.permissions || pal.bot.permissions.level === 'operator');
-  if (handsReady(pal) && !(args.use_commands === true && canCommand)) return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
+  // большая постройка в креативе (статуя, замок) — руками это часы; командами, если можно (материалы не тратятся)
+  const bigCreative = plan.ops.length > 1500 && canCommand && args.use_commands !== false;
+  if (handsReady(pal) && !((args.use_commands === true || bigCreative) && canCommand)) return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
   const cmds = opsToCommands(origin, plan.ops, pal.bot.version);
   const bill = billOfMaterials(plan.ops);
   if (args.dry_run) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Блоков: ${fmt(bill)}. Команд: ${cmds.length}. (Bedrock: строю командами, материалы не тратятся.)`;
@@ -436,19 +440,17 @@ export default [
   },
   {
     name: 'build_rooms',
-    description: 'Спроектировать и построить дом САМОМУ из комнат (как игрок): ты решаешь, какие комнаты, их размеры, этажи и что в каждой стоит. '
-      + 'rooms: [{name, floor (1 — первый, 2 — второй, 0 — подвал), width, length (внешние, со стенами, ≥3), x, z (необязательно: иначе комнаты этажа ставятся в ряд и делят стену), furniture: ["верстак", "кровать", {item:"chest", count:3}, "книжная полка", "ковёр", …]}]. '
-      + 'Между соседними комнатами будут проходы, лестница между этажами, окна, свет, входная дверь. Дом запоминается — потом можно осмотреть и менять. '
-      + 'add=true и name существующего дома — ПРИСТРОИТЬ комнаты к нему (координаты x,z — относительно угла дома из describe_building).',
+    description: 'Дом из комнат по твоему проекту. rooms: [{name, floor (1, 2; 0 — подвал), width, length (≥3, со стенами), x, z (необязательно), furniture: ["верстак", {item:"chest", count:3}, …]}]. '
+      + 'Проходы, лестницы, окна, свет и дверь — сами. Дом запоминается. add=true + name — пристроить (x,z от угла дома).',
     parameters: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Название дома, например «дом», «база»' },
+        name: { type: 'string' },
         rooms: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, floor: { type: 'number' }, width: { type: 'number' }, length: { type: 'number' }, x: { type: 'number' }, z: { type: 'number' }, furniture: { type: 'array', items: {} } }, required: ['name'] } },
-        add: { type: 'boolean', description: 'Пристроить к существующему дому' },
+        add: { type: 'boolean' },
         wall_material: { type: 'string' }, floor_material: { type: 'string' }, roof_material: { type: 'string' }, window_material: { type: 'string' }, basement_material: { type: 'string' },
-        floor_height: { type: 'number' }, windows: { type: 'boolean' }, entrance: { type: 'string', description: 'Комната со входной дверью' },
-        ...BUILD_POS, use_commands: { type: 'boolean', description: 'Быстро командами (если есть читы и опка)' },
+        floor_height: { type: 'number' }, windows: { type: 'boolean' }, entrance: { type: 'string' },
+        ...BUILD_POS, use_commands: { type: 'boolean' },
       },
       required: ['rooms'],
     },
@@ -543,7 +545,7 @@ export default [
   },
   {
     name: 'build_house',
-    description: 'Построить дом по параметрам (командами /fill и /setblock). «с подвалом» → basement=true, «без подвала» → false, «двухэтажный» → floors=2, «из камня» → wall_material="cobblestone", «плоская крыша» → roof="flat".',
+    description: 'Простой дом по параметрам: «с подвалом» → basement=true, «двухэтажный» → floors=2, «из камня» → wall_material="cobblestone", «плоская крыша» → roof="flat".',
     parameters: {
       type: 'object',
       properties: {
@@ -558,18 +560,8 @@ export default [
     async run(pal, args) { return build(pal, house(args), args, 'Дом'); },
   },
   {
-    name: 'build_structure',
-    description: 'Простая форма: wall, platform, tower, box, pillar, pit.',
-    parameters: {
-      type: 'object',
-      properties: { type: { type: 'string', enum: ['wall', 'platform', 'tower', 'box', 'pillar', 'pit'] }, material: { type: 'string' }, width: { type: 'number' }, length: { type: 'number' }, height: { type: 'number' }, ...BUILD_POS },
-      required: ['type'],
-    },
-    async run(pal, args) { return build(pal, simple(args.type, args), args, 'Постройка'); },
-  },
-  {
     name: 'build_custom',
-    description: 'Построить по своему чертежу: layers — слои снизу вверх (строки = z, символы = x), legend — ["P=oak_planks", ...], "." — не трогать, "-" — очистить.',
+    description: 'Маленькая постройка по точному чертежу: layers — слои снизу вверх (строки = z, символы = x), legend ["P=oak_planks"], "." — не трогать, "-" — очистить.',
     parameters: {
       type: 'object',
       properties: { layers: { type: 'array', items: { type: 'array', items: { type: 'string' } } }, legend: { type: 'array', items: { type: 'string' } }, base_y: { type: 'number' }, name: { type: 'string' }, ...BUILD_POS },
@@ -580,6 +572,32 @@ export default [
       if (args.name) plan.summary = `${args.name} (${plan.summary})`;
       return build(pal, plan, args, 'Постройка');
     },
+  },
+  {
+    name: 'build_shape',
+    description: `Любая постройка из фигур (валун, башня, пирамида, арка, мост, замок, статуя: тело — цилиндры/эллипсоиды, голова — сфера, руки — line). 3-20 фигур. ${SHAPES_HELP}`,
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        parts: { type: 'array', items: { type: 'object', properties: { shape: { type: 'string' }, material: { type: 'string' } }, required: ['shape'] } },
+        ...BUILD_POS, use_commands: { type: 'boolean' },
+      },
+      required: ['parts'],
+    },
+    async run(pal, args) {
+      let plan;
+      try { plan = shapes(args); } catch (e) { throw new ActionError(e.message); }
+      const res = await build(pal, plan, args, `«${args.name || 'Постройка'}»`);
+      if (!args.dry_run && args.name) pal.memory.add('episodic', `Построил «${args.name}» (${plan.summary})`, 3);
+      return res;
+    },
+  },
+  {
+    name: 'harvest_crops',
+    description: 'Собрать спелый урожай фермы (пшеница, морковь, картофель, свёкла, тростник, арбузы, тыквы) и посадить заново. crop — необязательно.',
+    parameters: { type: 'object', properties: { crop: { type: 'string' }, radius: { type: 'number' }, replant: { type: 'boolean' } } },
+    async run(pal, args) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return harvestCrops(pal, args); },
   },
   {
     name: 'run_command',

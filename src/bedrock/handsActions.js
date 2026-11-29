@@ -89,8 +89,10 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
     }
   }
   const underFeet = (b) => b.x === cx && b.z === cz && b.y < cy && b.y >= cy - 2;
+  // сколько воды над блоком: глубоко под водой — опасно (можно утонуть), берём в последнюю очередь
+  const waterAbove = (b) => { let n = 0; while (n < 4 && /water/.test(body.blockAt(b.x, b.y + 1 + n, b.z)?.name || '')) n++; return n; };
   // ближе — лучше; под ногами, закрытые и «не тот, но даёт то же» (трава вместо земли) — позже
-  const score = (b) => Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - (p.y + 1), b.z + 0.5 - p.z) + (underFeet(b) ? 6 : 0) + (m.exact(b.name) ? 0 : 1.5) + (b.exposed ? 0 : 4);
+  const score = (b) => Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - (p.y + 1), b.z + 0.5 - p.z) + (underFeet(b) ? 6 : 0) + (m.exact(b.name) ? 0 : 1.5) + (b.exposed ? 0 : 4) + (waterAbove(b) >= 2 ? 12 : 0);
   return found.sort((a, b) => score(a) - score(b)).slice(0, max);
 }
 
@@ -162,15 +164,97 @@ async function equipBestTool(body, blockName) {
 async function approach(pal, pos, range = 3.5) {
   const body = pal.bot;
   if (body.hands.inReach(pos, range + 0.5)) return;
+  // стою на своём столбе, а цель отсюда не достать — сначала спускаюсь (иначе с 1x1 столба никуда не уйти)
+  if (pal._scaffold?.length) await pillarDown(pal);
+  if (body.hands.inReach(pos, 5)) return;
   // как игрок: к блоку наверху (крыша, потолок) подходим снизу и дотягиваемся рукой
   let last = null;
-  for (const dy of [0, -2, -3, 1]) {
+  const feet = body.movement.position.y;
+  const high = pos.y - feet > 4;
+  for (const dy of high ? [-3, 0] : [0, -2, -3, 1]) {
     try {
       await body.goto({ x: pos.x + 0.5, y: pos.y + dy, z: pos.z + 0.5 }, dy ? 2 : range, dy ? 15000 : 30000);
       if (body.hands.inReach(pos, 5)) return;
-    } catch (e) { last = e; }
+    } catch (e) { last = e; if (pal.interrupted) break; }
   }
+  // высоко (статуя, башня): ставлю столб под себя рядом с целью, как игрок
+  if (!body.hands.inReach(pos, 5) && pos.y - body.movement.position.y > 3 && await pillarTo(pal, pos)) return;
   if (!body.hands.inReach(pos, 5)) throw new ActionError(`Не могу подойти: ${last?.message || 'слишком далеко'}`);
+}
+
+// ---------------------------------------------------------------- столб под себя (леса), чтобы строить высоко
+const SCAFFOLD = ['dirt', 'cobblestone', 'netherrack', 'cobbled_deepslate', 'stone', 'sand', 'gravel', 'oak_planks', 'planks'];
+
+async function scaffoldItem(pal) {
+  const body = pal.bot;
+  const have = SCAFFOLD.find((n) => body.inventory.count(n) >= 2);
+  if (have) return have;
+  if (body.gameMode === 'creative' && body.crafting?.creative?.size) {
+    try { await getCreative(pal, 'dirt', 64); return 'dirt'; } catch { /* нет в меню */ }
+  }
+  return null;
+}
+
+/** Встать на столб рядом с высокой целью: найти колонну воздуха возле цели (не в самой постройке), подойти и строить вверх. */
+async function pillarTo(pal, pos) {
+  const body = pal.bot;
+  const item = await scaffoldItem(pal);
+  if (!item) return false;
+  const planned = pal._planCells; // клетки постройки: туда леса не ставим
+  const air = (x, y, z) => { const b = body.blockAt(x, y, z); return b && !b.solid; };
+  const me = body.movement.position;
+  let best = null; let bd = Infinity;
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (!dx && !dz) continue;
+    const x = pos.x + dx; const z = pos.z + dz;
+    // земля под колонной: ищем вниз от высоты цели
+    let g = null;
+    for (let y = pos.y; y > pos.y - 64; y--) { const b = body.blockAt(x, y - 1, z); if (!b) break; if (b.solid) { g = y; break; } }
+    if (g === null) continue;
+    let ok = true;
+    for (let y = g; y <= pos.y + 1 && ok; y++) if (!air(x, y, z) || planned?.has(`${x},${y},${z}`)) ok = false;
+    if (!ok) continue;
+    const d = Math.hypot(x - me.x, z - me.z) + (pos.y - g) * 0.5;
+    if (d < bd) { bd = d; best = { x, z, g }; }
+  }
+  if (!best) return false;
+  try { await body.goto({ x: best.x + 0.5, y: best.g, z: best.z + 0.5 }, 0.35, 20000); } catch { return false; }
+  pal._scaffold ||= [];
+  for (let i = 0; i < 70 && !pal.interrupted; i++) {
+    if (body.hands.inReach(pos, 4.5)) return true;
+    const p = body.movement.position;
+    const fx = Math.floor(p.x); const fy = Math.floor(p.y); const fz = Math.floor(p.z);
+    if (!air(fx, fy + 2, fz)) return body.hands.inReach(pos, 5); // потолок над головой
+    if (body.inventory.count(item) < 1) return body.hands.inReach(pos, 5);
+    body.movement.jump(4);
+    await sleep(280); // верхняя точка прыжка — ставим блок под ноги
+    let placed = false;
+    try { placed = await body.placeBlock({ x: fx, y: fy, z: fz }, item, [0, -1, 0]); } catch { /* */ }
+    if (placed) pal._scaffold.push({ x: fx, y: fy, z: fz });
+    await sleep(placed ? 250 : 400);
+  }
+  return body.hands.inReach(pos, 5);
+}
+
+/** Спуститься со своего столба: ломаю блок под ногами, пока не окажусь на земле. Леса убираются. */
+async function pillarDown(pal) {
+  const body = pal.bot;
+  const stack = pal._scaffold || [];
+  for (let i = 0; i < 80 && stack.length && !pal.interrupted; i++) {
+    const p = body.movement.position;
+    const under = { x: Math.floor(p.x), y: Math.floor(p.y + 0.01) - 1, z: Math.floor(p.z) };
+    const k = stack.findIndex((c) => c.x === under.x && c.y === under.y && c.z === under.z);
+    if (k < 0) break; // под ногами уже не мои леса
+    try { await equipBestTool(body, body.blockAt(under.x, under.y, under.z)?.name || 'dirt'); await body.dig(under); } catch { break; }
+    stack.splice(k, 1);
+    await sleep(350); // падаю на блок ниже
+  }
+  // остальное (не под ногами) — сломать с земли, что достаю
+  for (const c of [...stack]) {
+    if (pal.interrupted) break;
+    if (body.hands.inReach(c, 5)) { try { await body.dig(c); } catch { /* */ } }
+  }
+  pal._scaffold = [];
 }
 
 // какая кирка нужна, чтобы из блока что-то выпало (как в игре)
@@ -213,10 +297,12 @@ export async function collectBlocks(pal, blockName, count) {
       const ok = await body.dig(target);
       if (!ok) { lastError = 'сервер не подтвердил ломание'; continue; }
       mined++;
-      await pickupDrops(pal, target, blockName);
+      await pickupDrops(pal, target, blockName, { resync: false });
     } catch (e) { lastError = e.message; if (pal.interrupted) break; }
   }
   if (!mined) throw new ActionError(`Не удалось добыть ${blockName}: ${lastError}`);
+  // что-то осталось лежать (скатилось, упало ниже) — одним проходом в конце
+  if (body.inventory.nearbyDrops(body.movement.position, 8).length) await pickupItems(pal, 8, 6).catch(() => {});
   await body.inventory.resync().catch(() => {});
   // что реально прибавилось (сломать мало — надо, чтобы выпало и подобралось)
   const after = body.inventory.summary(); const gained = {};
@@ -226,21 +312,29 @@ export async function collectBlocks(pal, blockName, count) {
 }
 
 /** Подобрать выпавшие предметы рядом (подойти вплотную — сервер сам кладёт их в инвентарь). Сначала — то, что добывали. */
-export async function pickupDrops(pal, near, want) {
+export async function pickupDrops(pal, near, want, { resync = true } = {}) {
   const body = pal.bot;
   const wanted = want ? blockMatcher(want) : null;
   const isWanted = (d) => wanted && (wanted.test(d.name) || String(d.name).includes(String(want).replace(/s$/, '')) || /diamond|emerald|coal|raw_|lapis|redstone|quartz/.test(d.name));
-  await sleep(700); // предмет появляется не сразу и подбирается после короткой задержки
-  for (let i = 0; i < 8 && !pal.interrupted; i++) {
+  await sleep(350); // предмет появляется не сразу
+  const me = () => body.movement.position;
+  for (let i = 0; i < 4 && !pal.interrupted; i++) {
     const drops = body.inventory.nearbyDrops(near, 6).sort((x, y) => (isWanted(y) ? 1 : 0) - (isWanted(x) ? 1 : 0));
     const drop = drops[0];
-    if (!drop && i > 0) break;
-    const to = drop ? drop.position : { x: near.x + 0.5, y: near.y, z: near.z + 0.5 };
-    // подбор срабатывает в ~1 блоке: подходим на это расстояние (точно в клетку предмета часто не пройти — ниша, яма)
-    await body.goto({ x: to.x, y: to.y, z: to.z }, 1.0, 5000).catch(() => {});
-    await sleep(600);
+    if (!drop) {
+      if (i > 0) break;
+      // дроп ещё не появился: подходим к месту блока (если далеко) — подберётся сам
+      if (Math.hypot(near.x + 0.5 - me().x, near.z + 0.5 - me().z) > 1.5) await body.goto({ x: near.x + 0.5, y: near.y, z: near.z + 0.5 }, 1.0, 4000).catch(() => {});
+      await sleep(250);
+      continue;
+    }
+    // уже рядом (подбор в ~1 блоке) — не ходим лишний раз, только ждём подбора
+    if (Math.hypot(drop.position.x - me().x, drop.position.y - me().y, drop.position.z - me().z) > 1.3) {
+      await body.goto({ x: drop.position.x, y: drop.position.y, z: drop.position.z }, 1.0, 4000).catch(() => {});
+    }
+    await sleep(300);
   }
-  await body.inventory.resync().catch(() => {}); // подобранное сервер в слотах не присылает — сверяемся
+  if (resync) await body.inventory.resync().catch(() => {}); // подобранное сервер в слотах не присылает — сверяемся
 }
 
 export async function placeOne(pal, item, pos) {
@@ -308,6 +402,8 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
   if (dryRun) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Нужно: ${fmt(bill)}. ${Object.keys(missing).length ? `Не хватает: ${fmt(missing)} — добудь или скрафти.` : 'Всего хватает.'} Строю руками.`;
   if (Object.keys(missing).length) throw new ActionError(`Не хватает материалов: ${fmt(missing)}. Нужно всего: ${fmt(bill)}.`);
   let dug = 0; let placed = 0; const failed = [];
+  pal._planCells = new Set(abs.filter((o) => o.block).map((o) => `${o.x},${o.y},${o.z}`)); // леса не ставить в постройку
+  try {
   for (const op of todo.filter((o) => o.dig).sort((a, b) => b.y - a.y)) {
     if (pal.interrupted) break;
     try { await breakOne(pal, op); dug++; } catch (e) { failed.push(`копать ${op.x} ${op.y} ${op.z}: ${e.message}`); }
@@ -326,6 +422,10 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
       }
       try { await placeOne(pal, op.block, op); placed++; } catch (e) { if (pass === 1) failed.push(`${op.block} ${op.x} ${op.y} ${op.z}: ${e.message}`); }
     }
+  }
+  } finally {
+    pal._planCells = null;
+    if (pal._scaffold?.length) await pillarDown(pal).catch(() => {}); // слезть и убрать леса
   }
   pal.memory.add('episodic', `Построил руками ${plan.summary} в ${origin.x} ${origin.y} ${origin.z}`, 3);
   return `${title} — готово руками: ${plan.summary}. Поставлено ${placed}, выкопано ${dug}.${failed.length ? ` Не вышло ${failed.length}: ${failed.slice(0, 2).join('; ')}` : ''}`;
@@ -421,6 +521,85 @@ export async function craftItem(pal, item, count = 1, { noTable = false } = {}) 
 
 export { house, simple, custom };
 
+// ====================================================================== ферма: собрать спелое и посадить заново
+const CROPS = {
+  wheat: { seed: 'wheat_seeds', max: 7, key: 'growth' },
+  carrots: { seed: 'carrot', max: 7, key: 'growth' },
+  potatoes: { seed: 'potato', max: 7, key: 'growth' },
+  beetroot: { seed: 'beetroot_seeds', max: 7, key: 'growth' },
+  nether_wart: { seed: 'nether_wart', max: 3, key: 'age' },
+};
+const CROP_ALIASES = { пшеница: 'wheat', морковь: 'carrots', морковка: 'carrots', carrot: 'carrots', картошка: 'potatoes', картофель: 'potatoes', potato: 'potatoes',
+  свёкла: 'beetroot', свекла: 'beetroot', тростник: 'reeds', sugar_cane: 'reeds', арбуз: 'melon_block', melon: 'melon_block', тыква: 'pumpkin', адский_нарост: 'nether_wart' };
+
+/**
+ * Собрать урожай как игрок: только СПЕЛОЕ (недозрелое не трогаем), обход по ближайшим, сразу посадить семена обратно.
+ * Тростник срезается со второго блока (корень остаётся), арбузы/тыквы — только у стебля.
+ */
+export async function harvestCrops(pal, { crop, radius = 16, replant = true, max = 64 } = {}) {
+  needPermission(pal, 'mine');
+  const body = pal.bot;
+  const want = crop ? (CROP_ALIASES[String(crop).toLowerCase()] || String(crop).toLowerCase().replace(/^minecraft:/, '')) : null;
+  const props = (x, y, z) => body.world?.propsAt?.(x, y, z) || {};
+  const nameAt = (x, y, z) => body.blockAt(x, y, z)?.name || '';
+  const isCane = (n) => n === 'reeds' || n === 'sugar_cane';
+  const me0 = body.movement.position;
+  const cx = Math.floor(me0.x); const cy = Math.floor(me0.y); const cz = Math.floor(me0.z);
+  const R = Math.min(32, Math.max(4, Math.round(radius)));
+  const ripe = [];
+  for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) for (let dy = -4; dy <= 4; dy++) {
+    const x = cx + dx; const y = cy + dy; const z = cz + dz;
+    const n = nameAt(x, y, z);
+    if (!n || AIR.test(n)) continue;
+    const c = CROPS[n];
+    if (c) {
+      if (want && want !== n && !n.startsWith(want)) continue;
+      if (Number(props(x, y, z)[c.key] ?? 0) >= c.max) ripe.push({ x, y, z, name: n, seed: c.seed });
+    } else if (isCane(n) && (!want || want === 'reeds')) {
+      if (isCane(nameAt(x, y - 1, z)) && !isCane(nameAt(x, y - 2, z))) ripe.push({ x, y, z, name: n }); // второй блок над корнем
+    } else if ((n === 'melon_block' || n === 'pumpkin') && (!want || want === n)) {
+      const stem = n === 'pumpkin' ? 'pumpkin_stem' : 'melon_stem';
+      if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => nameAt(x + a, y, z + b).includes(stem))) ripe.push({ x, y, z, name: n });
+    }
+  }
+  if (!ripe.length) return `Спелого урожая в радиусе ${R} не нашёл${want ? ` (${want})` : ''}.`;
+  // обход как у игрока: всегда к ближайшему следующему (без метаний по полю)
+  const order = []; const left = [...ripe]; let cur = { x: me0.x, z: me0.z };
+  while (left.length && order.length < max) {
+    let bi = 0; let bd = Infinity;
+    for (let i = 0; i < left.length; i++) { const d = Math.hypot(left[i].x - cur.x, left[i].z - cur.z); if (d < bd) { bd = d; bi = i; } }
+    cur = left.splice(bi, 1)[0]; order.push(cur);
+  }
+  const before = { ...body.inventory.summary() };
+  let done = 0; let planted = 0; const later = [];
+  for (const c of order) {
+    if (pal.interrupted) break;
+    try {
+      if (!body.hands.inReach(c, 4.5)) await approach(pal, c, 3);
+      if (!(await body.dig(c))) continue;
+      done++;
+      if (replant && c.seed) {
+        await sleep(150);
+        if (body.inventory.count(c.seed) && nameAt(c.x, c.y - 1, c.z).match(/farmland|soul_sand/)) {
+          try { if (await body.placeBlock(c, c.seed, [0, -1, 0])) planted++; else later.push(c); } catch { later.push(c); }
+        } else later.push(c);
+      }
+      // дроп рядом подберётся сам, когда пройду мимо; далеко отлетевший — заберу в конце
+    } catch (e) { if (pal.interrupted) break; }
+  }
+  await pickupItems(pal, Math.min(R, 12), 12).catch(() => {});
+  // семена появились после подбора — досаживаем пустые грядки
+  for (const c of later) {
+    if (pal.interrupted || !body.inventory.count(c.seed)) continue;
+    if (!AIR.test(nameAt(c.x, c.y, c.z)) || !/farmland|soul_sand/.test(nameAt(c.x, c.y - 1, c.z))) continue;
+    try { if (!body.hands.inReach(c, 4.5)) await approach(pal, c, 3); if (await body.placeBlock(c, c.seed, [0, -1, 0])) planted++; } catch { /* дальше */ }
+  }
+  await body.inventory.resync().catch(() => {});
+  const after = body.inventory.summary(); const got = {};
+  for (const [k, v] of Object.entries(after)) if (v > (before[k] || 0)) got[k] = v - (before[k] || 0);
+  return `Собрал спелое: ${done} из ${ripe.length}${replant ? `, посадил заново ${planted}` : ''}. Получено: ${fmt(got) || 'ничего (дроп не подобрался)'}.`;
+}
+
 // ====================================================================== как в Java: бой, еда, предметы, контейнеры
 import { isHostileType } from './flayer/entities.js';
 
@@ -433,6 +612,7 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 /** Взять предмет в руку (из рюкзака переложить в хотбар). */
 export async function holdItem(body, name) {
+  if (body.inventory.nameOf?.(body.inventory.held?.()) === name) return true; // уже в руке — без лишней паузы
   let slot = body.inventory.findSlot(name, true);
   if (slot < 0 && body.inventory.count(name)) slot = await body.crafting.toHotbar(name);
   if (slot < 0) return false;
@@ -706,14 +886,14 @@ export async function smeltItem(pal, item, count = 1) {
 }
 
 /** Подобрать лежащие предметы вокруг. */
-export async function pickupItems(pal, radius = 16) {
+export async function pickupItems(pal, radius = 16, maxSteps = 20) {
   const body = pal.bot;
   const before = { ...body.inventory.summary() };
-  for (let i = 0; i < 20 && !pal.interrupted; i++) {
+  for (let i = 0; i < maxSteps && !pal.interrupted; i++) {
     const drop = body.inventory.nearbyDrops(body.movement.position, radius)[0];
     if (!drop) break;
-    await body.goto({ x: drop.position.x, y: drop.position.y, z: drop.position.z }, 0.5, 8000).catch(() => {});
-    await sleep(400);
+    await body.goto({ x: drop.position.x, y: drop.position.y, z: drop.position.z }, 0.8, 8000).catch(() => {});
+    await sleep(250);
     if (body.inventory.nearbyDrops(drop.position, 0.8).length) body.inventory.drops.forEach((d, k) => { if (d === drop) body.inventory.drops.delete(k); });
   }
   await body.inventory.resync().catch(() => {});

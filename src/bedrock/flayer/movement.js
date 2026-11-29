@@ -69,6 +69,8 @@ export function findPath(world, start, goal, { range = 1, maxNodes = 4000 } = {}
   const free = (x, y, z) => { const b = world.blockAt(x, y, z); return b && (!b.solid || climb(x, y, z)) && !/lava|fire/.test(b.name); };
   const wet = (x, y, z) => /water/.test(world.blockAt(x, y, z)?.name || '');
   const standable = (x, y, z) => free(x, y, z) && free(x, y + 1, z) && (solid(x, y - 1, z) || wet(x, y, z) || wet(x, y - 1, z) || climb(x, y, z) || climb(x, y - 1, z));
+  // клетка, где голова под водой: можно утонуть — сильно дороже, путь по дну озера выбирается только если иначе никак
+  const deep = (x, y, z) => wet(x, y + 1, z);
   const key = (x, y, z) => `${x},${y},${z}`;
   const h = (x, y, z) => Math.hypot(x - goal.x, (y - goal.y) * 1.5, z - goal.z);
   const s = { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) };
@@ -99,7 +101,7 @@ export function findPath(world, start, goal, { range = 1, maxNodes = 4000 } = {}
         if (dy === 1 && !free(cur.x, cur.y + 2, cur.z)) continue; // прыжок — нужен потолок
         if (dx && dz && (!free(cur.x + dx, cur.y, cur.z) || !free(cur.x, cur.y, cur.z + dz))) continue; // не срезаем углы
         if (dy < 0) { let ok = true; for (let k = 0; k > dy; k--) if (!free(x, cur.y + k, z) || !free(x, cur.y + k + 1, z)) ok = false; if (!ok) continue; }
-        const g = cur.g + (dx && dz ? 1.414 : 1) + (dy > 0 ? 0.6 : 0) + (dy < 0 ? -dy * 0.3 : 0) + (wet(x, y, z) ? 2 : 0);
+        const g = cur.g + (dx && dz ? 1.414 : 1) + (dy > 0 ? 0.6 : 0) + (dy < 0 ? -dy * 0.3 : 0) + (wet(x, y, z) ? 2 : 0) + (deep(x, y, z) ? 8 : 0);
         const k = key(x, y, z);
         if (seen.has(k) && seen.get(k) <= g) continue;
         seen.set(k, g);
@@ -194,6 +196,9 @@ export class Movement {
   clearControls() { for (const k of Object.keys(this.controls)) this.controls[k] = false; }
 
   setGoal(goal) {
+    // прежняя цель перебита новой (рефлекс, новое действие) — её ожидание не должно висеть вечно
+    const prev = this.goal;
+    if (prev && prev !== goal) { this.goal = null; prev.reject?.(new Error('Перебито другим движением')); }
     this.goal = goal;
     this.path = [];
     this.repathAt = 0;
@@ -209,9 +214,20 @@ export class Movement {
     });
   }
 
+  /** Голова под водой? (как игрок: под водой кончается воздух) */
+  headInWater() {
+    const p = this.fake.entity.position;
+    return /water/.test(this.world.blockAt(p.x, p.y + EYE, p.z)?.name || '');
+  }
+
+  /** Прыгнуть (несколько тактов держим «пробел»): для столба под себя и выхода из воды. */
+  jump(ticks = 3) { this.forceJump = Math.max(this.forceJump || 0, ticks); }
+
   onTick() {
     const ent = this.fake.entity;
     if (!this.world.loaded(ent.position.x, ent.position.z)) { this.send(); return; }
+    // сколько тактов голова под водой (20 тактов = 1 с); рефлекс и drive() всплывают, чтобы не утонуть
+    this.wetTicks = this.headInWater() ? (this.wetTicks || 0) + 1 : 0;
     this.drive();
     const state = new this.PlayerState(this.fake, this.controls);
     this.physics.simulatePlayer(state, this.pworld);
@@ -222,6 +238,9 @@ export class Movement {
 
   drive() {
     this.clearControls();
+    if (this.forceJump > 0) { this.forceJump--; this.controls.jump = true; }
+    // голова под водой — всплываем всегда (даже когда бот стоит и копает): как игрок держит «пробел», чтобы не утонуть
+    if (this.wetTicks > 0) this.controls.jump = true;
     const g = this.follow ? this.followTarget() : this.goal;
     if (!g) return;
     const pos = this.fake.entity.position;

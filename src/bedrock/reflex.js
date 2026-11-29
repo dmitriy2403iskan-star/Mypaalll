@@ -6,6 +6,22 @@ import { fight, eatBest } from './handsActions.js';
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
+/** Ближайшая клетка с воздухом для головы (над водой или на берегу) — куда всплывать. */
+function airSpot(body, me) {
+  const fx = Math.floor(me.x); const fy = Math.floor(me.y); const fz = Math.floor(me.z);
+  const air = (x, y, z) => { const b = body.blockAt(x, y, z); return b && !b.solid && !/water|lava/.test(b.name); };
+  let best = null; let bd = Infinity;
+  for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) for (let dy = -2; dy <= 12; dy++) {
+    const x = fx + dx; const y = fy + dy; const z = fz + dz;
+    if (!air(x, y + 1, z)) continue;
+    const here = body.blockAt(x, y, z);
+    if (!here || !(air(x, y, z) || /water/.test(here.name))) continue;
+    const d = Math.hypot(dx, dy * 0.7, dz);
+    if (d < bd) { bd = d; best = { x: x + 0.5, y, z: z + 0.5 }; }
+  }
+  return best;
+}
+
 export class BedrockReflex {
   constructor(pal) {
     this.pal = pal;
@@ -30,6 +46,13 @@ export class BedrockReflex {
     const hostile = (from, r) => body.entities.nearest(from, (e) => isHostileType(e.type), r);
     this.busy = true;
     try {
+      // 0. Тону (голова под водой > 7 с, всплыть не выходит: потолок, водоросли) — плыву к ближайшему воздуху
+      if (mp.flee && body.movement.wetTicks > 140) {
+        const spot = airSpot(body, me);
+        pal.log('reflex', spot ? 'Кончается воздух — плыву к поверхности!' : 'Кончается воздух, а воздуха рядом не вижу — всплываю');
+        if (spot) await body.goto(spot, 0.8, 6000).catch(() => {});
+        return;
+      }
       // 1. Крипер рядом или мало здоровья — отбежать
       const near = hostile(me, 10);
       const creeper = near?.type === 'creeper' && dist(near.position, me) < 5;

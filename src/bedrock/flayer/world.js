@@ -178,6 +178,13 @@ export class BedrockWorld extends EventEmitter {
     }
   }
 
+  /** Свойства блока (growth у посевов, age у тростника…), {} если не известны. */
+  propsAt(x, y, z) {
+    const b = this.blockAt(x, y, z);
+    if (!b || b.stateId === undefined) return {};
+    try { return this.Block.fromStateId(b.stateId, 0).getProperties() || {}; } catch { return {}; }
+  }
+
   loaded(x, z) { return this.columns.has(this.key(Math.floor(x) >> 4, Math.floor(z) >> 4)); }
 }
 
