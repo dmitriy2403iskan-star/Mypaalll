@@ -299,7 +299,15 @@ try {
       await alex.command('give Alex iron_pickaxe 1', 6000);
       await sleep(1500);
       const d0 = alex.inventory.count('diamond');
+      const tl = [];
+      const onA = (p) => tl.push(`появился ${alex.inventory.nameOf(p.item)}`);
+      const onT = (p) => tl.push(`подобрал ${String(p.target) === String(alex.runtimeId) ? 'Alex' : String(p.target) === String(alex.findPlayer('Steve')?.runtimeId) ? 'Steve' : p.target}`);
+      const onE = (e) => tl.push(`тело: ${String(e.message).slice(0, 160)}`);
+      const onB = (pos) => { const b = alex.blockAt(pos.x, pos.y, pos.z); if (pos.x === X + 5 && pos.y === Y && pos.z === Z) tl.push(`руда → ${b?.name}, в руке ${alex.inventory.nameOf(alex.inventory.held())}`); };
+      alex.client.on('add_item_entity', onA); alex.client.on('take_item_entity', onT); alex.on('flayerError', onE); alex.world.on('blockUpdate', onB);
       await step('tunnel', () => H.collectBlocks(pal, 'diamonds', 1));
+      alex.client.off('add_item_entity', onA); alex.client.off('take_item_entity', onT); alex.off('flayerError', onE); alex.world.off('blockUpdate', onB);
+      J.tunnelLog = tl.join('; ');
       await alex.inventory.resync();
       J.diamondGot = alex.inventory.count('diamond') - d0;
     }
