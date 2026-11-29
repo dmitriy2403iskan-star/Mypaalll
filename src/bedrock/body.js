@@ -47,13 +47,15 @@ export class BedrockBody extends EventEmitter {
 
   connect() {
     const o = this.opts;
-    if (o.transport !== 'nethernet' || o.realm) { this.open(); return; }
+    // Realm и «через друзей» — свой поиск; во всех остальных случаях сначала ищем, где отвечает мир:
+    // указанный адрес, адреса самого устройства, поиск по Wi-Fi (новые версии игры открывают мир только через NetherNet)
+    if (o.realm || o.transport === 'friends') { this.open(); return; }
     // поиск по локальной сети: сначала находим, на каком адресе отвечает мир, потом подключаемся
     const { ping } = loadBedrockProtocol();
     // асинхронно, чтобы подписчики событий успели подключиться после конструктора
     Promise.resolve()
       .then(() => {
-        this.emit('netlog', 'ищу мир в локальной сети (до 10 с)...');
+        this.emit('netlog', `ищу мир: ${o.host || 'адрес не указан'}:${Number(o.port) || 19132}, затем по Wi-Fi (до 10 с)...`);
         return findLanWorld({ ping, host: o.host, port: Number(o.port) || 19132 });
       })
       .then((found) => {

@@ -23,13 +23,20 @@ export function lanCandidates(host, interfaces) {
 /** ping — функция из bedrock-protocol. Возвращает { host, ad } первого ответившего мира. */
 export async function findLanWorld({ ping, host, port, timeout = 10_000, interfaces }) {
   const list = lanCandidates(host, interfaces);
+  // указанный адрес — первым и отдельно, чтобы не зайти в чужой мир из той же сети
+  if (host && host !== '255.255.255.255') {
+    try { return { host, ad: await ping({ host, port, timeout: Math.min(timeout, 2500) }) }; } catch { /* ищем дальше */ }
+  }
   try {
     return await Promise.any(list.map(async (c) => {
       // на широковещательный адрес умеет слать только NetherNet
       const ad = await ping({ host: c.address, port, timeout, ...(c.broadcast ? { transport: 'nethernet' } : {}) });
       return { host: c.address, ad };
     }));
-  } catch {
-    throw new Error(`Мир в локальной сети не ответил. Проверены адреса: ${list.map((c) => c.address).join(', ')}`);
+  } catch (e) {
+    // по каждому адресу — что именно не так (вместо «All promises were rejected»)
+    const why = (err) => String(err?.errors?.map((x) => x?.message).join(' / ') || err?.message || err).slice(0, 80);
+    const details = list.map((c, i) => `${c.address}${c.broadcast ? ' (поиск по сети)' : ''}: ${why(e?.errors?.[i])}`).join('; ');
+    throw new Error(`Мир не ответил ни по одному адресу. Проверь: мир открыт для игры по сети, игра на экране (не свёрнута), телефон и бот в одной Wi-Fi. Проверено — ${details}`);
   }
 }
