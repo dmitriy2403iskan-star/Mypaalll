@@ -162,7 +162,15 @@ async function equipBestTool(body, blockName) {
 async function approach(pal, pos, range = 3.5) {
   const body = pal.bot;
   if (body.hands.inReach(pos, range + 0.5)) return;
-  await body.goto({ x: pos.x + 0.5, y: pos.y, z: pos.z + 0.5 }, range, 30000).catch((e) => { throw new ActionError(`Не могу подойти: ${e.message}`); });
+  // как игрок: к блоку наверху (крыша, потолок) подходим снизу и дотягиваемся рукой
+  let last = null;
+  for (const dy of [0, -2, -3, 1]) {
+    try {
+      await body.goto({ x: pos.x + 0.5, y: pos.y + dy, z: pos.z + 0.5 }, dy ? 2 : range, dy ? 15000 : 30000);
+      if (body.hands.inReach(pos, 5)) return;
+    } catch (e) { last = e; }
+  }
+  if (!body.hands.inReach(pos, 5)) throw new ActionError(`Не могу подойти: ${last?.message || 'слишком далеко'}`);
 }
 
 // какая кирка нужна, чтобы из блока что-то выпало (как в игре)
