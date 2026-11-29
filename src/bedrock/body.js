@@ -134,7 +134,7 @@ export class BedrockBody extends EventEmitter {
     });
     c.on('set_player_game_type', (p) => this.setGameMode(p.gamemode === 'fallback' ? this.worldGameMode : p.gamemode));
     // права в мире: Посетитель не может ломать/ставить/открывать сундуки даже в выживании
-    c.on('start_game', (p) => { this.setPermissions({ level: p.permission_level }); this.commandsEnabled = p.commands_enabled; });
+    c.on('start_game', (p) => { this.setPermissions({ level: p.permission_level }); this.commandsEnabled = p.enable_commands ?? p.commands_enabled; });
     c.on('update_abilities', (p) => {
       if (this.uniqueId !== undefined && String(p.entity_unique_id) !== String(this.uniqueId)) return;
       const base = (p.abilities || []).find((l) => l.type === 'base') || p.abilities?.[0];
