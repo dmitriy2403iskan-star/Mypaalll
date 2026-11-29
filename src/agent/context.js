@@ -57,6 +57,11 @@ export function buildContext(pal, message = '') {
     lines.push(...task.steps);
   }
 
+  if (pal.pausedTask && !task) {
+    // прерванное новой просьбой дело: сейчас делай новое, к старому — только если игрок попросит продолжить
+    lines.push(`\n# Отложено (вернись, только если попросят продолжить — тогда create_plan заново): ${pal.pausedTask.goal}${pal.pausedTask.left.length ? `; осталось: ${pal.pausedTask.left.join(', ')}` : ''}`);
+  }
+
   const mems = pal.memory.relevant(message, 12);
   if (mems.length) {
     lines.push('\n# Что ты помнишь');

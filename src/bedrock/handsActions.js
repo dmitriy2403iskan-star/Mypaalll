@@ -85,6 +85,7 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
           if (!b || !m.test(b.name)) continue;
           const ex = exposed(x, y, z);
           if (exposedOnly && !ex) continue;
+          if (dx === 0 && dz === 0 && dy < 0) continue; // прямо под ногами не копаем (как игрок: колодцем вниз нельзя)
           if (skip && skip(x, y, z)) continue; // постройка — не трогаем
           found.push({ x, y, z, name: b.name, exposed: ex });
         }
@@ -100,47 +101,75 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
 }
 
 /**
- * Прокопаться к закрытому блоку, как игрок: тоннель высотой 2 по прямой (лесенкой вниз/вверх).
- * Останавливается у лавы и воды. Возвращает true, когда цель в досягаемости.
+ * Прокопаться к закрытому блоку, как это делает игрок:
+ *  - вниз — ЛЕСЕНКОЙ: впереди снимаем блок на уровне головы, ног и ступеньку ниже, потом шагаем вниз
+ *    (сначала снимается дёрн и земля, потом камень — всё, что выкопал, подбирается по пути);
+ *  - по прямой — тоннель 1x2; вверх — ступеньками с прыжком.
+ * Никогда не копает прямо под себя. Останавливается у лавы, воды, обрыва и построек.
  */
 export async function tunnelTo(pal, target) {
   const body = pal.bot;
-  const danger = (x, y, z) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
-    .some(([a, b, c]) => /lava/.test(body.blockAt(x + a, y + b, z + c)?.name || ''));
-  const open = (x, y, z) => { const b = body.blockAt(x, y, z); return !b || AIR.test(b.name) || !b.solid; };
+  const at = (x, y, z) => body.blockAt(x, y, z);
+  const open = (x, y, z) => { const b = at(x, y, z); return !b || AIR.test(b.name) || !b.solid; };
+  const liquid = (x, y, z) => /water|lava/.test(at(x, y, z)?.name || '');
+  const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   // цель открыта с какой-то стороны — иначе выпавшее окажется в закрытой полости и его не подобрать
-  const exposed = () => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([a, b, c]) => open(target.x + a, target.y + b, target.z + c));
-  for (let step = 0; step < 64 && !pal.interrupted; step++) {
-    // вплотную (≤2 блока): иначе выпавшее упадёт в нишу, к которой не подойти
-    const near = () => { const q = body.movement.position; return Math.hypot(target.x + 0.5 - q.x, target.y - q.y, target.z + 0.5 - q.z) <= 2.3; };
-    if (exposed() && near()) return true;
-    const p = body.movement.position;
-    const fx = Math.floor(p.x); const fy = Math.floor(p.y); const fz = Math.floor(p.z);
+  const exposed = () => SIDES.some(([a, b, c]) => open(target.x + a, target.y + b, target.z + c));
+  const isTarget = (c) => c.x === target.x && c.y === target.y && c.z === target.z;
+  let dir = null; let stuck = 0;
+  for (let step = 0; step < 80 && !pal.interrupted; step++) {
+    const q = body.movement.position;
+    if (exposed() && Math.hypot(target.x + 0.5 - q.x, target.y - q.y, target.z + 0.5 - q.z) <= 2.6) return true;
+    const fx = Math.floor(q.x); const fy = Math.floor(q.y + 0.01); const fz = Math.floor(q.z);
     const dx = target.x - fx; const dy = target.y - fy; const dz = target.z - fz;
-    // следующая клетка: шаг по горизонтали в сторону цели и на 1 вниз/вверх, если цель ниже/выше (лесенка)
-    const hx = Math.abs(dx) >= Math.abs(dz) ? Math.sign(dx) : 0;
-    const hz = hx === 0 ? Math.sign(dz) : 0;
-    const vy = dy < 0 ? -1 : dy > 1 ? 1 : 0;
-    const next = { x: fx + hx, y: fy + vy, z: fz + hz };
-    if (hx === 0 && hz === 0) next.y = fy + Math.sign(dy); // цель прямо под/над ботом
-    // копаем две клетки (ноги и голова) в следующей позиции; при подъёме — ещё и над головой
-    const cells = [next, { ...next, y: next.y + 1 }];
-    if (vy > 0) cells.push({ x: fx, y: fy + 2, z: fz });
+    // направление — по большей горизонтальной разнице; цель прямо под ногами — лесенкой в сторону, а не колодцем вниз
+    let hx = 0; let hz = 0;
+    if (dx !== 0 && Math.abs(dx) >= Math.abs(dz)) hx = Math.sign(dx);
+    else if (dz !== 0) hz = Math.sign(dz);
+    else if (dir) [hx, hz] = dir;
+    else {
+      // выбираем сторону, где не вода/лава и не постройка
+      const opts = [[1, 0], [0, 1], [-1, 0], [0, -1]].filter(([a, c]) => !liquid(fx + a, fy, fz + c) && !liquid(fx + a, fy - 1, fz + c) && !protectedReason(pal, fx + a, fy, fz + c));
+      [hx, hz] = opts[0] || [1, 0];
+    }
+    dir = [hx, hz];
+    const nx = fx + hx; const nz = fz + hz;
+    let cells; let dest;
+    if (dy < 0) {
+      // ступенька вниз: голова, ноги и пол впереди-ниже (иначе голова упрётся при спуске)
+      cells = [{ x: nx, y: fy + 1, z: nz }, { x: nx, y: fy, z: nz }, { x: nx, y: fy - 1, z: nz }];
+      dest = { x: nx, y: fy - 1, z: nz };
+    } else if (dy > 1) {
+      // ступенька вверх: над головой, впереди на уровне головы и выше
+      cells = [{ x: fx, y: fy + 2, z: fz }, { x: nx, y: fy + 1, z: nz }, { x: nx, y: fy + 2, z: nz }];
+      dest = { x: nx, y: fy + 1, z: nz };
+    } else {
+      cells = [{ x: nx, y: fy, z: nz }, { x: nx, y: fy + 1, z: nz }];
+      dest = { x: nx, y: fy, z: nz };
+    }
     for (const c of cells) {
-      if (danger(c.x, c.y, c.z)) throw new ActionError('Рядом лава — дальше копать опасно, остановился.');
-      const b = body.blockAt(c.x, c.y, c.z);
+      if (isTarget(c)) { if (body.hands.inReach(target, 4.5)) return true; continue; }
+      if (SIDES.some(([a, b, d]) => /lava/.test(at(c.x + a, c.y + b, c.z + d)?.name || ''))) throw new ActionError('Рядом лава — дальше копать опасно, остановился.');
+      if (SIDES.some(([a, b, d]) => b <= 0 && /water/.test(at(c.x + a, c.y + b, c.z + d)?.name || ''))) throw new ActionError('Впереди вода — затопит проход, копаю в другом месте.');
+      const b = at(c.x, c.y, c.z);
       if (!b || AIR.test(b.name) || !b.solid) continue;
-      if (c.x === target.x && c.y === target.y && c.z === target.z) return true;
       const why = protectedReason(pal, c.x, c.y, c.z);
       if (why) throw new ActionError(`На пути постройка (${why}) — копать через неё не буду.`);
       await equipBestTool(body, b.name);
       if (!(await body.dig(c))) throw new ActionError(`Не смог прокопать ${b.name} на пути`);
     }
-    await body.goto({ x: next.x + 0.5, y: next.y, z: next.z + 0.5 }, 0.6, 6000).catch(() => {});
+    if (isTarget(dest)) continue; // цель — сама ступенька: дальше её добудет collect
+    // пол на новом месте: пещера/обрыв глубже 3 блоков — не прыгаем в неизвестность
+    let drop = 0;
+    while (drop < 4 && open(dest.x, dest.y - 1 - drop, dest.z)) drop++;
+    if (drop >= 4) throw new ActionError('Впереди обрыв или пещера — спускаться туда опасно.');
+    const before = `${fx},${fy},${fz}`;
+    await body.goto({ x: dest.x + 0.5, y: dest.y, z: dest.z + 0.5 }, 0.5, 6000).catch(() => {});
+    const p2 = body.movement.position;
+    if (`${Math.floor(p2.x)},${Math.floor(p2.y + 0.01)},${Math.floor(p2.z)}` === before) { if (++stuck > 2) throw new ActionError('Застрял в проходе.'); } else stuck = 0;
   }
   return body.hands.inReach(target, 4.5) && exposed();
 }
-
 
 /** Какой инструмент нужен блоку: по материалу из данных игры и по имени (руда, камень, земля, брёвна…). */
 function toolKind(body, blockName) {

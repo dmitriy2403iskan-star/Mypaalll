@@ -23,9 +23,6 @@ import { modeProfile, normalizeMode } from './modes.js';
 
 const STOP_WORDS = /^(стоп|stop|хватит|остановись|замри|halt)[!. ]*$/i;
 const MAX_AUTO_CONTINUE = 6;
-// «брось это», «срочно», «отмена» — прервать текущее дело и сразу заняться новым; иначе новое ждёт в очереди
-const URGENT = /^(срочно|брось|бросай|отмена|отмени|забей|сейчас же|немедленно|сначала)|срочно|немедленно|брось (это|всё|все)/i;
-const MAX_QUEUE = 5;
 
 export class Pal extends EventEmitter {
   constructor(profileId) {
@@ -305,21 +302,22 @@ export class Pal extends EventEmitter {
       this.say('Стою.');
       return;
     }
-    if (this.busy && URGENT.test(stripped)) {
-      // срочное — прерываем текущее дело, новое выполняем сразу
-      this.interrupted = true;
+    // идёт дело (думает/действует или вот-вот продолжит план) — новое задание сразу за ним
+    if (this.busy || this.queue.some((m) => m.from === 'система')) {
+      // новое задание — сразу за него: текущее дело бросаем (как человек, которого попросили о другом)
+      if (this.busy) this.interrupted = true;
       this.queue = this.queue.filter((m) => m.from !== 'система');
-      try { this.bot?.pathfinder?.stop(); this.bot?.collectBlock?.cancelTask(); } catch { /* */ }
+      try { this.bot?.stopMoving?.(); this.bot?.pathfinder?.stop(); this.bot?.collectBlock?.cancelTask(); } catch { /* */ }
+      const cur = this.tasks.current();
+      if (cur) {
+        // старый план откладываем: бот помнит его и вернётся, если попросят «продолжай»
+        try { this.tasks.setStatus(cur.id, 'PAUSED'); } catch { /* */ }
+        this.pausedTask = { goal: cur.goal, left: cur.steps.filter((st) => st.status !== 'COMPLETED').map((st) => st.name).slice(0, 6) };
+      } else if (this.currentAction) this.pausedTask = { goal: `действие ${this.currentAction}`, left: [] };
+      this.log('system', 'Новое задание — бросаю текущее и берусь за него');
       this.autoContinue = 0;
       this.queue.unshift({ from, text });
       this.pump();
-      return;
-    }
-    if (this.busy) {
-      // как человек: сначала доделываю, что начал, потом берусь за новое (без лишнего запроса к нейросети)
-      if (this.queue.filter((m) => m.from !== 'система').length >= MAX_QUEUE) { this.say('У меня уже много дел в очереди — подожди, пока доделаю.'); return; }
-      this.queue.push({ from, text });
-      this.say(this.currentAction || this.tasks.current() ? 'Принял! Доделаю текущее и сразу займусь.' : 'Секунду, договорю и займусь.');
       return;
     }
     this.autoContinue = 0;
@@ -402,8 +400,7 @@ export class Pal extends EventEmitter {
     // Автономность: если есть незавершённый план, а лимит шагов кончился — продолжаем сами
     if (!finishedNaturally && !this.interrupted && this.tasks.current() && this.autoContinue < MAX_AUTO_CONTINUE) {
       this.autoContinue++;
-      // продолжение плана — вперёд очереди: новые просьбы игроков ждут, пока текущее дело не закончено
-      this.queue.unshift({ from: 'система', text: 'Продолжай выполнение текущего плана с первого невыполненного шага.' });
+      this.queue.push({ from: 'система', text: 'Продолжай выполнение текущего плана с первого невыполненного шага.' });
     }
 
     // Память извлекаем в фоне, чтобы не тормозить ответ
