@@ -133,6 +133,11 @@ export class BedrockBody extends EventEmitter {
       this.setGameMode(p.player_gamemode === 'fallback' ? p.world_gamemode : p.player_gamemode);
     });
     c.on('set_player_game_type', (p) => this.setGameMode(p.gamemode === 'fallback' ? this.worldGameMode : p.gamemode));
+    // /gamemode от другого игрока или из меню мира часто приходит так (с id игрока), а не set_player_game_type
+    c.on('update_player_game_type', (p) => {
+      if (this.uniqueId === undefined || String(p.player_unique_id) !== String(this.uniqueId)) return;
+      this.setGameMode(p.gamemode === 'fallback' ? this.worldGameMode : p.gamemode);
+    });
     // права в мире: Посетитель не может ломать/ставить/открывать сундуки даже в выживании
     c.on('start_game', (p) => { this.setPermissions({ level: p.permission_level }); this.commandsEnabled = p.enable_commands ?? p.commands_enabled; });
     c.on('update_abilities', (p) => {
