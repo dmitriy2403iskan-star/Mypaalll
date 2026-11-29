@@ -21,7 +21,9 @@ export function getProvider(id) {
   const Cls = TYPES[cfg.type];
   if (!Cls) throw new Error(`Неизвестный тип провайдера: ${cfg.type}`);
   // Создаём заново при каждом вызове — так смена ключа/модели в настройках применяется мгновенно.
-  return new Cls(cfg);
+  // Провайдер сам подобрал рабочую модель (старое имя не найдено) — сохраняем её в настройки
+  const onModelChange = (model) => { try { settings.update({ llm: { providers: { [cfg.id]: { model } } } }); console.log(`[llm] ${cfg.id}: модель заменена на ${model}`); } catch { /* */ } };
+  return new Cls({ ...cfg, onModelChange });
 }
 
 /**
@@ -82,6 +84,8 @@ export async function testProvider(id) {
     system: 'Reply with one short word.',
     messages: [{ role: 'user', content: 'ping' }],
     maxTokens: 1024,
+    timeoutMs: 30_000, // проверка не должна висеть минутами
   });
-  return { ok: true, ms: Date.now() - t0, reply: (res.text || '').slice(0, 100) };
+  const model = settings.provider(id).model;
+  return { ok: true, ms: Date.now() - t0, reply: (res.text || '').slice(0, 100), model };
 }

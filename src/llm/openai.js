@@ -27,7 +27,7 @@ export class OpenAICompatibleProvider {
     return out;
   }
 
-  async chat({ system, messages, tools = [], temperature, maxTokens = 2048 }) {
+  async chat({ system, messages, tools = [], temperature, maxTokens = 2048, timeoutMs = 120_000 }) {
     const { baseUrl, apiKey, model } = this.cfg;
     if (!baseUrl) throw new Error(`У провайдера "${this.cfg.id}" не задан baseUrl`);
     const body = {
@@ -49,7 +49,7 @@ export class OpenAICompatibleProvider {
         'X-Title': 'MyPal',
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw httpError(this.cfg.id, res.status, await res.text(), res.headers);
     const data = await res.json();

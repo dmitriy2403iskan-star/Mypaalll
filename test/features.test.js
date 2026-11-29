@@ -300,3 +300,18 @@ test('OpenRouter 402 «can only afford» — повтор с меньшим max_
   assert.equal(calls[1], 1436, 'повтор с max_tokens ниже доступного');
   assert.equal(exhausted, false, 'никакого спама «лимит исчерпан»');
 });
+
+test('Gemini: понятные ошибки и автоподбор модели', async () => {
+  const { explain, pickModel } = await import('../src/llm/gemini.js');
+  assert.match(explain(400, JSON.stringify({ error: { message: 'User location is not supported for the API use.', status: 'FAILED_PRECONDITION' } }), 'm'), /стране/);
+  assert.match(explain(400, JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }), 'm'), /ключ не подходит/);
+  assert.match(explain(404, '{}', 'gemini-old'), /не найдена/);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ models: [
+    { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3-flash-image', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+  ] }) });
+  try { assert.equal(await pickModel('https://x', 'k'), 'gemini-3-flash'); } finally { globalThis.fetch = realFetch; }
+});

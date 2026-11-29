@@ -354,6 +354,15 @@ async function loadSettings() {
   if (state.editingPal !== undefined) $('#palForm').provider.value = state.pals.find((p) => p.id === state.editingPal)?.provider || '';
 }
 
+function showTestResult(btn, text, bad) {
+  const row = btn.closest('tr');
+  if (!row) return;
+  let note = row.nextElementSibling;
+  if (!note || !note.classList.contains('testNote')) { note = document.createElement('tr'); note.className = 'testNote'; note.innerHTML = '<td colspan="99" class="hint"></td>'; row.after(note); }
+  note.firstElementChild.textContent = text;
+  note.firstElementChild.style.color = bad ? 'var(--danger)' : '';
+}
+
 $('#providerRows').addEventListener('click', async (e) => {
   const id = e.target.dataset.test;
   if (!id) return;
@@ -362,8 +371,12 @@ $('#providerRows').addEventListener('click', async (e) => {
   try {
     const r = await api(`/api/providers/${id}/test`, { method: 'POST' });
     e.target.textContent = `✓ ${r.ms} мс`;
+    e.target.title = r.model ? `Модель: ${r.model}` : '';
+    showTestResult(e.target, r.model ? `Работает (модель ${r.model}).` : 'Работает.', false);
   } catch (err) {
     e.target.textContent = '✕ ошибка';
+    // причину показываем прямо под строкой провайдера, а не только всплывашкой
+    showTestResult(e.target, err.message, true);
     toast(err);
   } finally { e.target.disabled = false; }
 });
