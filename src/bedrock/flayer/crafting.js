@@ -429,15 +429,29 @@ export class Crafting {
     const dest = this.destSlot(item, n);
     if (dest < 0) return { ok: false, error: 'инвентарь полон' };
     const inv = this.body.inventory;
-    const id = this.requestId;
-    const actions = [this.action('craft_creative', { item_id: entry.entryId, times: 1 })];
-    const rd = this.resultsAction({ output: [item] }, 1); if (rd) actions.push(rd);
-    actions.push(this.action('place', { count: n, source: this.slotInfo('creative_output', CREATED_OUTPUT_SLOT, id), destination: this.slotInfo(this.invSlotType(dest, this.goodStyle || 'split'), dest, inv.slots[dest]?.stack_id ?? 0) }));
-    const resp = await this.send(actions);
-    if (resp.status !== 'ok') return { ok: false, error: `сервер отклонил (${resp.status})` };
-    this.addOutput(dest, entry.item, n);
-    this.applyResponse(resp);
-    return { ok: true, slot: dest };
+    // варианты: с открытым инвентарём (как игрок в меню креатива) или без; забрать place или take
+    const all = [['open', 'place'], ['open', 'take'], ['closed', 'place'], ['closed', 'take']];
+    const variants = this.goodCreative ? [this.goodCreative, ...all.filter((v) => v.join() !== this.goodCreative.join())] : all;
+    let last = null;
+    for (const v of variants) {
+      const opened = v[0] === 'open' && !this.window ? await this.openInventory() : false;
+      try {
+        const id = this.requestId;
+        const actions = [this.action('craft_creative', { item_id: entry.entryId, times: 1 })];
+        const rd = this.resultsAction({ output: [item] }, 1); if (rd) actions.push(rd);
+        actions.push(this.action(v[1], { count: n, source: this.slotInfo('creative_output', CREATED_OUTPUT_SLOT, id), destination: this.slotInfo(this.invSlotType(dest, this.goodStyle || 'split'), dest, inv.slots[dest]?.stack_id ?? 0) }));
+        const resp = await this.send(actions);
+        last = resp.status;
+        if (resp.status === 'ok') {
+          this.goodCreative = v;
+          this.addOutput(dest, entry.item, n);
+          this.applyResponse(resp);
+          return { ok: true, slot: dest };
+        }
+        if (resp.status === 'timeout') break;
+      } finally { if (opened) this.closeWindow(); }
+    }
+    return { ok: false, error: `сервер отклонил (${last})` };
   }
 
   /** Переложить предмет из рюкзака в свободный слот хотбара (как перетаскивание мышью). */

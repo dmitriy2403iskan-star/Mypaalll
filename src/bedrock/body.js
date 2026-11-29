@@ -147,6 +147,9 @@ export class BedrockBody extends EventEmitter {
       const flags = {};
       for (const [k, on] of Object.entries(base?.allowed || {})) if (on) flags[k] = Boolean(base.enabled?.[k]);
       this.setPermissions({ level: p.permission_level, flags });
+      // режим по способностям: мгновенная стройка + неуязвимость = креатив (некоторые миры сообщают режим только так)
+      if (flags.instant_build === true && flags.invulnerable === true) this.setGameMode('creative');
+      else if (flags.instant_build === false && this.gameMode === 'creative') this.setGameMode(this.worldGameMode === 'creative' ? 'survival' : this.worldGameMode || 'survival');
     });
     c.on('adventure_settings', (p) => {
       if (p.user_id !== undefined && this.uniqueId !== undefined && String(p.user_id) !== String(this.uniqueId)) return;

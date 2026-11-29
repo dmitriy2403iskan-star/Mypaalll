@@ -292,8 +292,13 @@ try {
     await alex.inventory.resync();
     J.stone = alex.inventory.count('stone');
     // креатив: взять предмет из меню креатива без команд
+    const gmPk = [];
+    const onGm = (pk) => { const n = pk?.data?.name; if (/game_type|abilities|adventure_settings/.test(n || '')) gmPk.push(n); };
+    alex.client.on('packet', onGm);
     await alex.command('gamemode creative Alex', 6000);
-    for (let k = 0; k < 10 && alex.gameMode !== 'creative'; k++) await sleep(300);
+    for (let k = 0; k < 20 && alex.gameMode !== 'creative'; k++) await sleep(300);
+    alex.client.off('packet', onGm);
+    J.gamemodePackets = gmPk.join(','); J.gameModeSeen = alex.gameMode;
     const glass0 = alex.inventory.count('glass');
     await step('creative', async () => `${await H.getCreative(pal, 'glass', 10)} шт., меню креатива: ${alex.crafting.creative.size}`);
     await alex.inventory.resync();
