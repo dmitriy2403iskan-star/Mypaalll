@@ -104,7 +104,7 @@ export async function tunnelTo(pal, target) {
       const b = body.blockAt(c.x, c.y, c.z);
       if (!b || AIR.test(b.name) || !b.solid) continue;
       if (c.x === target.x && c.y === target.y && c.z === target.z) return true;
-      equipBestTool(body, b.name);
+      await equipBestTool(body, b.name);
       if (!(await body.dig(c))) throw new ActionError(`Не смог прокопать ${b.name} на пути`);
     }
     await body.goto({ x: next.x + 0.5, y: next.y, z: next.z + 0.5 }, 0.6, 6000).catch(() => {});
@@ -112,16 +112,25 @@ export async function tunnelTo(pal, target) {
   return body.hands.inReach(target, 4.5);
 }
 
-/** Лучший инструмент из хотбара под блок. */
-function equipBestTool(body, blockName) {
-  const material = body.world.registry.blocksByName?.[blockName]?.material || '';
-  const kind = /rock|stone|metal|ore/.test(material) ? 'pickaxe' : /wood/.test(material) ? '_axe' : /dirt|sand|gravel|grass|snow|clay/.test(material) ? 'shovel' : null;
-  if (!kind) return;
-  const order = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'];
-  for (const tier of order) {
-    const slot = body.inventory.findSlot((n) => n.startsWith(tier) && n.includes(kind), true);
-    if (slot >= 0) { body.inventory.select(slot); return; }
+/** Какой инструмент нужен блоку: по материалу из данных игры и по имени (руда, камень, земля, брёвна…). */
+function toolKind(body, blockName) {
+  const material = body.world?.registry?.blocksByName?.[blockName]?.material || '';
+  const n = blockName;
+  if (/_ore$|^(stone|cobblestone|deepslate|cobbled_deepslate|andesite|diorite|granite|tuff|calcite|sandstone|red_sandstone|netherrack|basalt|blackstone|end_stone|obsidian|furnace|bricks|stone_bricks|terracotta)$|_terracotta$|concrete$/.test(n) || /rock|stone|metal|ore/.test(material)) return 'pickaxe';
+  if (/(_log|_wood|_stem|_hyphae|_planks)$|^(log|log2|planks|crafting_table|chest|bookshelf)$/.test(n) || /wood/.test(material)) return '_axe';
+  if (/^(dirt|grass_block|grass|grass_path|dirt_path|coarse_dirt|rooted_dirt|podzol|mycelium|sand|red_sand|gravel|clay|snow|snow_layer|soul_sand|soul_soil|mud|farmland)$/.test(n) || /dirt|sand|gravel|grass|snow|clay/.test(material)) return 'shovel';
+  return null;
+}
+
+/** Взять лучший подходящий инструмент (из хотбара или рюкзака). */
+async function equipBestTool(body, blockName) {
+  const kind = toolKind(body, blockName);
+  if (!kind) return null;
+  for (const tier of ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden']) {
+    const name = `${tier}${kind.startsWith('_') ? kind : `_${kind}`}`;
+    if (body.inventory.count(name)) { await holdItem(body, name); return name; }
   }
+  return null;
 }
 
 async function approach(pal, pos, range = 3.5) {
@@ -157,6 +166,7 @@ export async function collectBlocks(pal, blockName, count) {
   }
   count = Math.min(Math.max(1, Math.round(count || 1)), 64);
   let mined = 0; let lastError = '';
+  const before = { ...body.inventory.summary() };
   for (let i = 0; i < count && !pal.interrupted; i++) {
     let target = findBlocksNear(body, blockName, 24, 1)[0];
     // открытого нет — ищем закрытый (руда в толще, земля под травой) и прокапываемся к нему
@@ -165,7 +175,7 @@ export async function collectBlocks(pal, blockName, count) {
     try {
       if (!target.exposed && !body.hands.inReach(target, 4.5)) await tunnelTo(pal, target);
       await approach(pal, target);
-      equipBestTool(body, target.name);
+      await equipBestTool(body, target.name);
       const ok = await body.dig(target);
       if (!ok) { lastError = 'сервер не подтвердил ломание'; continue; }
       mined++;
@@ -173,7 +183,12 @@ export async function collectBlocks(pal, blockName, count) {
     } catch (e) { lastError = e.message; if (pal.interrupted) break; }
   }
   if (!mined) throw new ActionError(`Не удалось добыть ${blockName}: ${lastError}`);
-  return `Добыл ${mined}/${count} ${blockName} руками.${lastError ? ` Проблема: ${lastError}.` : ''} Инвентарь: ${fmt(body.inventory.summary())}`;
+  await body.inventory.resync().catch(() => {});
+  // что реально прибавилось (сломать мало — надо, чтобы выпало и подобралось)
+  const after = body.inventory.summary(); const gained = {};
+  for (const [k, v] of Object.entries(after)) if (v > (before[k] || 0)) gained[k] = v - (before[k] || 0);
+  if (!Object.keys(gained).length) throw new ActionError(`Сломал ${mined} блок(ов) ${blockName}, но ничего не получил — нужен подходящий инструмент или дроп не подобрался.`);
+  return `Добыл руками: ${fmt(gained)} (сломано блоков: ${mined}/${count}).${lastError ? ` Проблема: ${lastError}.` : ''} Инвентарь: ${fmt(after)}`;
 }
 
 /** Подобрать выпавшие предметы рядом (подойти вплотную — сервер сам кладёт их в инвентарь). */
@@ -203,7 +218,7 @@ export async function breakOne(pal, pos) {
   const b = pal.bot.blockAt(pos.x, pos.y, pos.z);
   if (!b || AIR.test(b.name)) return 'Там пусто.';
   await approach(pal, pos);
-  equipBestTool(pal.bot, b.name);
+  await equipBestTool(pal.bot, b.name);
   const ok = await pal.bot.dig(pos);
   if (!ok) throw new ActionError('Сервер не подтвердил ломание');
   return `Сломал ${b.name}.`;
