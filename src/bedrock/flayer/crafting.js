@@ -635,6 +635,26 @@ export class Crafting {
     inv.slots[slot] = it.count > 1 ? { ...it, count: it.count - 1 } : null;
     this.applyResponse(resp);
     (this.body.worn ||= {})[where] = inv.nameOf(it);
+    if (where !== 'off-hand' && inv.armor) inv.armor[{ head: 0, torso: 1, legs: 2, feet: 3 }[where] ?? 0] = { ...it, count: 1 };
+    return { ok: true };
+  }
+
+  /** Снять броню в свободный слот инвентаря (чтобы надеть лучше). */
+  async unwear(where, freeSlot) {
+    const inv = this.body.inventory;
+    const idx = { head: 0, torso: 1, legs: 2, feet: 3 }[where] ?? 0;
+    const it = inv.armor?.[idx];
+    if (!it?.network_id) return { ok: true };
+    const style = this.goodStyle || 'split';
+    const opened = await this.openInventory();
+    let resp;
+    try {
+      resp = await this.send([this.action('place', { count: 1, source: this.slotInfo('armor', idx, it.stack_id ?? 0), destination: this.slotInfo(this.invSlotType(freeSlot, style), freeSlot, 0) })]);
+    } finally { if (opened || this.inventoryOpened) this.closeWindow(); }
+    if (resp.status !== 'ok') return { ok: false, error: `сервер отклонил (${resp.status})` };
+    inv.slots[freeSlot] = { ...it, count: 1 };
+    inv.armor[idx] = null;
+    this.applyResponse(resp);
     return { ok: true };
   }
 

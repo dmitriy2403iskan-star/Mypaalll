@@ -4,7 +4,7 @@
 //  - полный инвентарь — выкидывает мусор (землю, гравий, диорит…), а не бросает работу;
 //  - срубил дерево — сажает саженец;
 //  - без дела смотрит на игроков рядом и подбирает то, что ему бросили.
-import { craftItem, giveTo } from './handsActions.js';
+import { craftItem, giveTo, storeInChest, findBlocksNear } from './handsActions.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const AIR = /^(air|cave_air|void_air)$/;
@@ -161,11 +161,93 @@ export async function replantSaplings(pal, spots) {
   return planted;
 }
 
+// ---------------------------------------------------------------- броня
+const ARMOR_SLOTS = [['head', /_helmet$|^turtle_helmet$/], ['torso', /_chestplate$/], ['legs', /_leggings$/], ['feet', /_boots$/]];
+const ARMOR_TIER = (n) => (!n ? 0 : /netherite/.test(n) ? 6 : /diamond/.test(n) ? 5 : /iron/.test(n) ? 4 : /chainmail|turtle/.test(n) ? 3 : /gold/.test(n) ? 2 : /leather/.test(n) ? 1 : 0);
+
+/** Подобрал или скрафтил броню лучше надетой — надеваю (худшую снимаю в инвентарь), как игрок. */
+export async function autoArmor(pal) {
+  const body = pal.bot; const inv = body.inventory; const cr = body.crafting;
+  if (!cr?.wear || !inv.armor || body.gameMode === 'spectator') return false;
+  let changed = false;
+  for (const [where, re] of ARMOR_SLOTS) {
+    const idx = { head: 0, torso: 1, legs: 2, feet: 3 }[where];
+    const worn = inv.nameOf(inv.armor[idx]);
+    let best = -1; let bestTier = ARMOR_TIER(worn);
+    const failed = (pal._armorFail ||= new Set());
+    for (let i = 0; i < 36; i++) { const n = inv.nameOf(inv.slots[i]); if (n && re.test(n) && !failed.has(n) && ARMOR_TIER(n) > bestTier) { best = i; bestTier = ARMOR_TIER(n); } }
+    if (best < 0) continue;
+    const name = inv.nameOf(inv.slots[best]);
+    if (worn) {
+      const free = inv.slots.findIndex((x, i) => i !== best && (!x || !inv.nameOf(x)));
+      if (free < 0) continue; // некуда снять старую
+      const r = await cr.unwear(where, free);
+      if (!r.ok) continue;
+    }
+    const r = await cr.wear(best, where);
+    if (r.ok) { changed = true; pal.log('system', `Надел ${name}${worn ? ` вместо ${worn}` : ''}`); } else failed.add(name); // сервер не дал — больше не пытаемся
+  }
+  return changed;
+}
+
+// ---------------------------------------------------------------- склад на базе
+const BASE_NAMES = /баз|дом|склад|сундук|хран|base|home|storage|chest/i;
+
+/**
+ * Инвентарь полон — несу добычу в сундук на базе (как игрок), потом возвращаюсь на место работы.
+ * keep(name) — что оставить при себе (то, что сейчас добываю). Возвращает true, если место освободилось.
+ */
+export async function stashAtBase(pal, keep = () => false) {
+  const body = pal.bot;
+  const me = body.movement.position;
+  const back = { x: me.x, y: me.y, z: me.z };
+  // где искать сундук: запомненный сундук, база/дом, комнаты домов
+  const places = pal.memory.locations().filter((l) => BASE_NAMES.test(l.name)).map((l) => ({ name: l.name, x: l.x, y: l.y, z: l.z }));
+  for (const b of pal.memory.buildings()) if (b.origin) places.push({ name: b.name, ...b.origin });
+  const near = (p) => Math.hypot(p.x - me.x, p.z - me.z);
+  places.sort((a, b) => (/сундук|chest|склад|storage/i.test(b.name) ? 1 : 0) - (/сундук|chest|склад|storage/i.test(a.name) ? 1 : 0) || near(a) - near(b));
+  const chestHere = () => findBlocksNear(body, 'chest', 24, 1)[0] || findBlocksNear(body, 'barrel', 24, 1)[0];
+  let chest = chestHere();
+  if (!chest) {
+    for (const p of places.filter((q) => near(q) < 200).slice(0, 3)) {
+      if (pal.interrupted) return false;
+      pal.log('system', `Инвентарь полон — иду к сундуку («${p.name}»)`);
+      try { await body.goto({ x: p.x + 0.5, y: p.y, z: p.z + 0.5 }, 3, 120000); } catch { continue; }
+      chest = chestHere();
+      if (chest) break;
+    }
+  }
+  if (!chest) return false;
+  let ok = false;
+  try {
+    const res = await storeInChest(pal, 'all', undefined, { keep });
+    pal.log('system', res);
+    pal.memory.saveLocation('сундук', chest, body.dimension);
+    ok = true;
+  } catch (e) { pal.log('system', `Сундук: ${e.message}`); }
+  // вернуться к работе
+  if (Math.hypot(back.x - body.movement.position.x, back.z - body.movement.position.z) > 4 && !pal.interrupted) {
+    await body.goto(back, 2, 120000).catch(() => {});
+  }
+  return ok && pal.bot.inventory.slots.some((x) => !x || !pal.bot.inventory.nameOf(x));
+}
+
+/** Полный инвентарь: сначала сундук на базе, если базы/сундука нет — выкинуть хлам. */
+export async function makeRoom(pal, keep = () => false) {
+  const inv = pal.bot.inventory;
+  if (inv.slots.some((x) => !x || !inv.nameOf(x))) return true;
+  if (pal.bot.gameMode !== 'creative' && (await stashAtBase(pal, keep).catch(() => false))) return true;
+  return dropJunkIfFull(pal, keep);
+}
+
 // ---------------------------------------------------------------- без дела
 /** Без дела: смотрю на ближайшего игрока и подбираю предметы, которые мне бросили рядом. */
 export async function idleTick(pal) {
   const body = pal.bot;
-  if (pal.busy || pal.mode || body.movement.goal || body.movement.follow) return;
+  if (pal.busy || body.movement.goal) return;
+  // новая броня в инвентаре — надеть (раз в 5 с, чтобы не открывать инвентарь постоянно)
+  if (Date.now() - (pal._armorCheck || 0) > 5000) { pal._armorCheck = Date.now(); if (await autoArmor(pal).catch(() => false)) return; }
+  if (pal.mode || body.movement.follow) return;
   const me = body.movement.position;
   // брошенное рядом (в пределах 4 блоков) — подойти и подобрать, как игрок, которому кинули вещь
   const drop = body.inventory.nearbyDrops(me, 4)[0];

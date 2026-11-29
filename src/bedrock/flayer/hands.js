@@ -15,6 +15,7 @@ export class Inventory {
   constructor(body) {
     this.body = body;
     this.slots = new Array(36).fill(null);
+    this.armor = [null, null, null, null]; // что надето: голова, тело, ноги, ступни
     this.selected = 0;
     this.names = new Map(); // network_id → имя
     const c = body.client;
@@ -23,13 +24,16 @@ export class Inventory {
     c.on('item_registry', (p) => loadStates(p.itemstates));
     const isInv = (w) => w === 'inventory' || w === 0;
     const isHotbar = (w) => w === 'hotbar' || w === 122;
+    const isArmor = (w) => w === 'armor' || w === 120;
     c.on('inventory_content', (p) => {
       if (isInv(p.window_id)) (p.input || []).forEach((it, i) => { if (i < 36) this.slots[i] = it; });
       else if (isHotbar(p.window_id)) (p.input || []).forEach((it, i) => { if (i < 9) this.slots[i] = it; });
+      else if (isArmor(p.window_id)) (p.input || []).forEach((it, i) => { if (i < 4) this.armor[i] = it?.network_id ? it : null; });
       this.body.emit('inventoryChanged');
     });
     c.on('inventory_slot', (p) => {
       if ((isInv(p.window_id) && p.slot < 36) || (isHotbar(p.window_id) && p.slot < 9)) { this.slots[p.slot] = p.item; this.body.emit('inventoryChanged'); }
+      if (isArmor(p.window_id) && p.slot < 4) this.armor[p.slot] = p.item?.network_id ? p.item : null;
     });
     c.on('mob_equipment', (p) => { if (String(p.runtime_entity_id) === String(body.runtimeId)) this.selected = p.selected_slot ?? p.slot ?? this.selected; });
     // предметы, лежащие на земле (дроп после ломания) — чтобы подойти и подобрать

@@ -4,7 +4,7 @@ import { house, simple, custom, billOfMaterials } from '../building/blueprints.j
 import { fmt } from '../building/executor.js';
 import { resolveBlock } from './blocks.js';
 import { protectedReason, zonesOf, isArtificial } from './protect.js';
-import { ensurePickaxe, torchIfDark, dropJunkIfFull, replantSaplings } from './habits.js';
+import { ensurePickaxe, torchIfDark, makeRoom, replantSaplings } from './habits.js';
 
 /** Имена предмета/блока в этой версии Bedrock: oak_door → wooden_door, oak_planks → planks (1.16), red_bed → bed… */
 export function bedrockNames(body, name) {
@@ -333,8 +333,8 @@ export async function collectBlocks(pal, blockName, count) {
   const matcher = blockMatcher(blockName);
   const torch = {}; const stumps = [];
   for (let i = 0; i < count && !pal.interrupted; i++) {
-    // полный инвентарь — выкинуть хлам, а не бросать работу
-    if (!(await dropJunkIfFull(pal, (n) => matcher.test(n)))) { lastError = 'инвентарь полон'; break; }
+    // полный инвентарь — отнести добычу в сундук на базе (или выкинуть хлам), а не бросать работу
+    if (!(await makeRoom(pal, (n) => matcher.test(n)))) { lastError = 'инвентарь полон'; break; }
     let target = findBlocksNear(body, blockName, 24, 1, { skip })[0];
     // открытого нет — ищем закрытый (руда в толще, земля под травой) и прокапываемся к нему
     if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false, skip })[0];
@@ -826,7 +826,7 @@ async function openNearest(pal, what) {
 
 const KEEP = /pickaxe|_axe|sword|shovel|hoe|helmet|chestplate|leggings|boots|shield/;
 
-export async function storeInChest(pal, item, count) {
+export async function storeInChest(pal, item, count, { keep = () => false } = {}) {
   needPermission(pal, 'openContainers');
   const body = pal.bot; const cr = body.crafting; const inv = body.inventory;
   const chest = await openNearest(pal, 'chest') || await openNearest(pal, 'barrel');
@@ -837,7 +837,7 @@ export async function storeInChest(pal, item, count) {
     let left = count ?? Infinity;
     for (let i = 0; i < 36 && left > 0; i++) {
       const it = inv.slots[i]; const name = inv.nameOf(it);
-      if (!name || (want ? name !== want : KEEP.test(name) || FOOD_PRIORITY.includes(name))) continue;
+      if (!name || (want ? name !== want : KEEP.test(name) || FOOD_PRIORITY.includes(name) || /torch/.test(name) || keep(name))) continue;
       const n = Math.min(it.count, left);
       const cont = cr.containers.get(String(cr.window?.id)) || [];
       const size = Math.max(27, cont.length);
