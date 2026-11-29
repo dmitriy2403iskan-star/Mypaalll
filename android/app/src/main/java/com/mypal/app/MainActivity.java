@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Html;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -28,6 +29,40 @@ public class MainActivity extends Activity {
     private WebView web;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean panelLoaded = false;
+    private Object[] pendingVoice; // параметры голосового режима, пока ждём разрешения на микрофон
+
+    /** Мост для веб-панели: голосовой режим через системный распознаватель Android (в WebView Web Speech API нет). */
+    public class VoiceBridge {
+        @JavascriptInterface public boolean available() { return VoiceInput.available(MainActivity.this); }
+        @JavascriptInterface public boolean isOn() { return VoiceInput.get(MainActivity.this).isOn(); }
+        @JavascriptInterface public String last() { return VoiceInput.get(MainActivity.this).lastText(); }
+        @JavascriptInterface public void start(int palId, String from, boolean echo, String lang) {
+            ui.post(() -> startVoice(palId, from, echo, lang));
+        }
+        @JavascriptInterface public void stop() {
+            ui.post(() -> { VoiceInput.get(MainActivity.this).stop(); NodeService.voiceForeground(false); });
+        }
+    }
+
+    private void startVoice(int palId, String from, boolean echo, String lang) {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoice = new Object[]{palId, from, echo, lang};
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
+            return;
+        }
+        NodeService.voiceForeground(true);
+        VoiceInput.get(this).start(palId, from, echo, lang);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == 2 && pendingVoice != null) {
+            Object[] v = pendingVoice;
+            pendingVoice = null;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startVoice((Integer) v[0], (String) v[1], (Boolean) v[2], (String) v[3]);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,6 +75,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(new VoiceBridge(), "MyPalVoice");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {

@@ -197,6 +197,7 @@ function speak(text) {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
 $('#micBtn').addEventListener('click', () => {
+  if (window.MyPalVoice) return $('#voiceBtn').click(); // в приложении — голосовой режим через систему
   if (!SR) return toast(new Error('Браузер не поддерживает распознавание речи (попробуй Chrome/Edge).'));
   if (rec) { rec.stop(); return; }
   rec = new SR();
@@ -210,6 +211,69 @@ $('#micBtn').addEventListener('click', () => {
   rec.onend = () => { rec = null; $('#micBtn').classList.remove('rec'); };
   rec.start();
   $('#micBtn').classList.add('rec');
+});
+
+// ------------------------------------------------------------- голосовой режим: слушаю постоянно, каждая фраза — pal'у
+// На Android-приложении — системный распознаватель (работает и когда на экране Minecraft), в браузере — Web Speech API.
+const native = window.MyPalVoice;
+$('#voiceEcho').checked = pref.get('voiceEcho', '1') === '1';
+$('#voiceEcho').addEventListener('change', () => pref.set('voiceEcho', $('#voiceEcho').checked ? '1' : '0'));
+let voiceOn = false; let voiceRec = null; let voiceTimer = null;
+const voiceLang = () => (state.settings?.agent?.language === 'en' ? 'en-US' : 'ru-RU');
+function voiceUi(on, hint) {
+  voiceOn = on;
+  $('#voiceBtn').classList.toggle('rec', on);
+  $('#voiceBtn').textContent = on ? '⏹ Выключить голос' : '🎙 Голосовой режим';
+  $('#voiceHint').hidden = !hint;
+  $('#voiceHint').textContent = hint || '';
+}
+async function sendVoice(text) {
+  const from = $('#chatFrom').value.trim() || 'Игрок';
+  addMsg('me', `🎤 ${from}`, text);
+  try { await api(`/api/pals/${selectedPal()}/chat`, { body: { text, from, echo: $('#voiceEcho').checked, voice: true } }); } catch (err) { addMsg('meta', '', `Ошибка: ${err.message}`); }
+}
+function startBrowserVoice() {
+  voiceRec = new SR();
+  voiceRec.lang = voiceLang();
+  voiceRec.continuous = true;
+  voiceRec.interimResults = true;
+  voiceRec.onresult = (ev) => {
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const r = ev.results[i];
+      if (r.isFinal) { const t = r[0].transcript.trim(); if (t) sendVoice(t); $('#voiceHint').textContent = 'Слушаю…'; } else $('#voiceHint').textContent = `… ${r[0].transcript}`;
+    }
+  };
+  voiceRec.onerror = (e) => { if (e.error === 'not-allowed') { voiceUi(false, 'Нет доступа к микрофону — разреши его в браузере.'); voiceRec = null; } };
+  // браузер сам останавливает распознавание после паузы — перезапускаем, пока режим включён
+  voiceRec.onend = () => { if (voiceOn && voiceRec) setTimeout(() => { try { voiceRec.start(); } catch { /* */ } }, 300); };
+  voiceRec.start();
+}
+// панель перезагрузилась, а приложение всё ещё слушает — показываем это
+if (native?.isOn?.()) voiceUi(true, 'Слушаю (голосовой режим включён).');
+$('#voiceBtn').addEventListener('click', () => {
+  if (!selectedPal()) return toast(new Error('Сначала выбери pal'));
+  if (voiceOn) {
+    if (native) native.stop(); else { const r = voiceRec; voiceRec = null; r?.stop(); }
+    clearInterval(voiceTimer);
+    voiceUi(false);
+    return;
+  }
+  const from = $('#chatFrom').value.trim() || 'Игрок';
+  if (native) {
+    if (!native.available()) return toast(new Error('На телефоне нет распознавателя речи (нужно приложение Google).'));
+    native.start(Number(selectedPal()), from, $('#voiceEcho').checked, voiceLang());
+    voiceUi(true, 'Слушаю. Можно свернуть приложение и играть — фразы уйдут pal\'у.');
+    let lastSeen = '';
+    voiceTimer = setInterval(() => {
+      const t = native.last();
+      if (t && t !== lastSeen && t !== 'нет доступа к микрофону') { lastSeen = t; addMsg('me', `🎤 ${from}`, t); }
+      if (!native.isOn() && voiceOn) { clearInterval(voiceTimer); voiceUi(false, t === 'нет доступа к микрофону' ? 'Нет доступа к микрофону.' : ''); }
+    }, 1000);
+    return;
+  }
+  if (!SR) return toast(new Error('Браузер не умеет распознавать речь — открой панель в Chrome или Edge.'));
+  startBrowserVoice();
+  voiceUi(true, 'Слушаю…');
 });
 
 // ------------------------------------------------------------- память

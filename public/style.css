@@ -55,7 +55,7 @@ label.check { flex-direction: row; align-items: center; color: var(--text); font
 .msg.pal { align-self: flex-start; border: 1px solid var(--accent); }
 .msg.meta { align-self: center; background: transparent; color: var(--muted); font-size: 12px; padding: 0; }
 .msg b { font-size: 12px; opacity: .8; display: block; }
-#micBtn.rec { background: var(--danger); }
+#micBtn.rec, #voiceBtn.rec { background: var(--danger); }
 .providers { width: 100%; border-collapse: collapse; font-size: 13px; }
 .providers th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px; }
 .providers td { padding: 3px 4px; }

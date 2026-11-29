@@ -35,6 +35,7 @@ public class NodeService extends Service {
     private static final String CHANNEL = "mypal";
 
     private static volatile Process process;
+    private static volatile NodeService self;
     private static volatile String status = "Запуск…";
     private PowerManager.WakeLock wakeLock;
     private WifiManager.MulticastLock multicastLock;
@@ -47,7 +48,26 @@ public class NodeService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        self = this;
         createChannel();
+    }
+
+    /** Голосовой режим: сервис получает тип «микрофон», чтобы слушать и когда на экране Minecraft. */
+    static void voiceForeground(boolean mic) {
+        NodeService s = self;
+        if (s == null) return;
+        Notification n = s.buildNotification(mic ? "MyPal слушает: голосовой режим включён" : "MyPal работает в фоне");
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                s.startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | (mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
+            } else if (Build.VERSION.SDK_INT >= 30 && mic) {
+                s.startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                s.startForeground(1, n);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "voice foreground: " + e);
+        }
     }
 
     @Override
@@ -143,6 +163,8 @@ public class NodeService extends Service {
 
     @Override
     public void onDestroy() {
+        VoiceInput.get(this).stop();
+        self = null;
         Process p = process;
         if (p != null) p.destroy();
         release();

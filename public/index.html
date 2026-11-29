@@ -48,7 +48,10 @@
         <label>Pal <select id="chatPal" class="palSelect"></select></label>
         <label>Пишу как <input id="chatFrom" placeholder="твой ник"></label>
         <label class="check"><input type="checkbox" id="ttsOn"> Озвучивать ответы</label>
+        <label class="check"><input type="checkbox" id="voiceEcho" checked> Сказанное — в чат игры</label>
+        <button type="button" id="voiceBtn" title="Голосовой режим: слушаю постоянно, каждая фраза уходит pal'у">🎙 Голосовой режим</button>
       </div>
+      <div id="voiceHint" class="hint" hidden></div>
       <div id="chatBox" class="chat"></div>
       <form id="chatForm" class="row">
         <input id="chatInput" placeholder="Алекс, пойдём строить дом у реки…" autocomplete="off">

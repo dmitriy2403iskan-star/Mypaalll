@@ -70,7 +70,13 @@ export function startServer({ port = 3000, host = '127.0.0.1' } = {}) {
   app.post('/api/pals/:id/chat', wrap((req) => {
     const pal = palOf(req);
     if (!pal.bot) throw new Error('Pal не подключён к Minecraft');
-    pal.handleMessage(req.body.from || pal.profile.owner || 'Панель', String(req.body.text || ''));
+    const from = req.body.from || pal.profile.owner || 'Панель';
+    const text = String(req.body.text || '').trim();
+    if (!text) return { ok: false };
+    // голосовой режим: сказанное видно в чате игры (от имени бота — писать от имени игрока нельзя)
+    if (req.body.echo) { try { pal.bot.chat(`[голос] ${from}: ${text}`.slice(0, 250)); } catch { /* чат недоступен */ } }
+    if (req.body.voice) pal.log('system', `Голос: ${from}: ${text}`);
+    pal.handleMessage(from, text);
     return { ok: true };
   }));
   // прямой вызов действия без LLM (удобно для отладки)
