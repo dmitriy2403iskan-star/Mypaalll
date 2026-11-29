@@ -291,6 +291,18 @@ try {
     J.lastViolation = alex.lastViolation;
     await alex.inventory.resync();
     J.stone = alex.inventory.count('stone');
+    // прокопаться: алмазная руда спрятана внутри каменной глыбы, у бота железная кирка
+    {
+      const m = alex.movement.position; const X = Math.floor(m.x); const Y = Math.floor(m.y); const Z = Math.floor(m.z);
+      await alex.command(`fill ${X + 3} ${Y} ${Z - 2} ${X + 6} ${Y + 2} ${Z + 2} stone`, 6000);
+      await alex.command(`setblock ${X + 5} ${Y} ${Z} diamond_ore`, 6000);
+      await alex.command('give Alex iron_pickaxe 1', 6000);
+      await sleep(1500);
+      const d0 = alex.inventory.count('diamond');
+      await step('tunnel', () => H.collectBlocks(pal, 'diamonds', 1));
+      await alex.inventory.resync();
+      J.diamondGot = alex.inventory.count('diamond') - d0;
+    }
     // креатив: взять предмет из меню креатива без команд
     const gmPk = [];
     const onGm = (pk) => { const n = pk?.data?.name; if (/game_type|abilities|adventure_settings/.test(n || '')) gmPk.push(n); };
@@ -329,7 +341,7 @@ try {
   const javaChecks = !results.nativeReady ? {} : {
     eat: J.foodAfter > J.foodBefore, equip: /Экипировал/.test(J.equip || ''), give: J.steveGotBread >= 1,
     store: J.dirtStored >= 3, take: J.dirtBack >= 2, attack: /Победил/.test(J.attack || ''), smelt: J.stone >= 1,
-    creative: J.glassGot >= 10,
+    creative: J.glassGot >= 10, tunnel: J.diamondGot >= 1,
   };
   // известное ограничение: BDS 1.16 не открывает печь по клику (сундук и верстак открываются) — не валим прогон, но печатаем
   if (/^1\.16/.test(version) && javaChecks.smelt === false) { results.knownLimitation = 'печь на 1.16 не открывается'; delete javaChecks.smelt; }

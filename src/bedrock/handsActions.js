@@ -13,24 +13,103 @@ export function needPermission(pal, what) {
 }
 const AIR = /^(air|cave_air|void_air)$/;
 
-/** Ближайшие блоки по имени (или его части) в загруженном мире вокруг бота. */
-export function findBlocksNear(body, name, radius = 16, max = 16) {
+// Семейства блоков: что игрок считает «тем же самым» (из чего выпадает нужное)
+const ORES = ['coal', 'iron', 'gold', 'copper', 'diamond', 'emerald', 'lapis', 'redstone'];
+const FAMILIES = {
+  dirt: ['dirt', 'grass_block', 'grass', 'grass_path', 'dirt_path', 'coarse_dirt', 'rooted_dirt', 'podzol', 'mycelium'],
+  cobblestone: ['cobblestone', 'stone'],
+  stone: ['stone', 'cobblestone'],
+  cobbled_deepslate: ['cobbled_deepslate', 'deepslate'],
+  sand: ['sand'],
+  gravel: ['gravel'],
+  clay: ['clay'],
+};
+const ALIASES = { земля: 'dirt', дёрн: 'dirt', дерн: 'dirt', трава: 'dirt', камень: 'stone', булыжник: 'cobblestone', песок: 'sand', гравий: 'gravel',
+  дерево: 'log', бревно: 'log', брёвна: 'log', wood: 'log', logs: 'log', алмаз: 'diamond', алмазы: 'diamond', diamonds: 'diamond',
+  железо: 'iron', уголь: 'coal', золото: 'gold', медь: 'copper', изумруд: 'emerald', лазурит: 'lapis', редстоун: 'redstone' };
+
+/** Проверка «это нужный ресурс?» по имени блока: семейства, руды (и глубинные), любые брёвна. */
+export function blockMatcher(want) {
+  let w = String(want).toLowerCase().replace(/^minecraft:/, '').trim();
+  w = ALIASES[w] || w;
+  const base = w.replace(/^(raw_|deepslate_)/, '').replace(/_ore$|_ingot$|s$/, '');
+  if (FAMILIES[w]) return { name: w, exact: (n) => n === w, test: (n) => FAMILIES[w].includes(n) };
+  if (ORES.includes(base) || /_ore$/.test(w)) {
+    const ore = `${base}_ore`;
+    return { name: ore, exact: (n) => n === ore, test: (n) => n === ore || n === `deepslate_${ore}` || (base === 'redstone' && /redstone_ore/.test(n)) };
+  }
+  if (w === 'log' || /(_log|_wood|_stem)$/.test(w)) {
+    return { name: w, exact: (n) => n === w, test: (n) => (w === 'log' ? /(_log|_stem)$|^log2?$/.test(n) && !/stripped/.test(n) : n === w) };
+  }
+  return { name: w, exact: (n) => n === w, test: (n) => n === w || n.includes(w) };
+}
+
+/**
+ * Ближайшие ОТКРЫТЫЕ блоки по имени (или его части) — как выбрал бы игрок: хотя бы одна грань касается воздуха/воды,
+ * блок под ногами бота — в последнюю очередь (иначе бот «тычет в землю» под травой, а сервер не засчитывает).
+ */
+export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly = true } = {}) {
   const p = body.movement.position;
   const cx = Math.floor(p.x); const cy = Math.floor(p.y); const cz = Math.floor(p.z);
   const found = [];
-  const match = (n) => n === name || n.includes(name);
-  for (let r = 0; r <= radius && found.length < max; r++) {
+  const m = blockMatcher(name);
+  const open = (x, y, z) => { const b = body.blockAt(x, y, z); return !b || AIR.test(b.name) || /water|lava/.test(b.name) || !b.solid; };
+  const exposed = (x, y, z) => open(x + 1, y, z) || open(x - 1, y, z) || open(x, y + 1, z) || open(x, y - 1, z) || open(x, y, z + 1) || open(x, y, z - 1);
+  const dyMax = exposedOnly ? 8 : 24; // закрытую руду ищем глубже
+  for (let r = 0; r <= radius && found.length < max * 3; r++) {
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-        for (let dy = -8; dy <= 8; dy++) {
-          const b = body.blockAt(cx + dx, cy + dy, cz + dz);
-          if (b && match(b.name)) found.push({ x: cx + dx, y: cy + dy, z: cz + dz, name: b.name });
+        for (let dy = -dyMax; dy <= 8; dy++) {
+          const x = cx + dx; const y = cy + dy; const z = cz + dz;
+          const b = body.blockAt(x, y, z);
+          if (!b || !m.test(b.name)) continue;
+          const ex = exposed(x, y, z);
+          if (exposedOnly && !ex) continue;
+          found.push({ x, y, z, name: b.name, exposed: ex });
         }
       }
     }
   }
-  return found.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y, a.z - p.z) - Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z)).slice(0, max);
+  const underFeet = (b) => b.x === cx && b.z === cz && b.y < cy && b.y >= cy - 2;
+  // ближе — лучше; под ногами, закрытые и «не тот, но даёт то же» (трава вместо земли) — позже
+  const score = (b) => Math.hypot(b.x + 0.5 - p.x, b.y + 0.5 - (p.y + 1), b.z + 0.5 - p.z) + (underFeet(b) ? 6 : 0) + (m.exact(b.name) ? 0 : 1.5) + (b.exposed ? 0 : 4);
+  return found.sort((a, b) => score(a) - score(b)).slice(0, max);
+}
+
+/**
+ * Прокопаться к закрытому блоку, как игрок: тоннель высотой 2 по прямой (лесенкой вниз/вверх).
+ * Останавливается у лавы и воды. Возвращает true, когда цель в досягаемости.
+ */
+export async function tunnelTo(pal, target) {
+  const body = pal.bot;
+  const danger = (x, y, z) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+    .some(([a, b, c]) => /lava/.test(body.blockAt(x + a, y + b, z + c)?.name || ''));
+  for (let step = 0; step < 64 && !pal.interrupted; step++) {
+    if (body.hands.inReach(target, 4.5)) return true;
+    const p = body.movement.position;
+    const fx = Math.floor(p.x); const fy = Math.floor(p.y); const fz = Math.floor(p.z);
+    const dx = target.x - fx; const dy = target.y - fy; const dz = target.z - fz;
+    // следующая клетка: шаг по горизонтали в сторону цели и на 1 вниз/вверх, если цель ниже/выше (лесенка)
+    const hx = Math.abs(dx) >= Math.abs(dz) ? Math.sign(dx) : 0;
+    const hz = hx === 0 ? Math.sign(dz) : 0;
+    const vy = dy < 0 ? -1 : dy > 1 ? 1 : 0;
+    const next = { x: fx + hx, y: fy + vy, z: fz + hz };
+    if (hx === 0 && hz === 0) next.y = fy + Math.sign(dy); // цель прямо под/над ботом
+    // копаем две клетки (ноги и голова) в следующей позиции; при подъёме — ещё и над головой
+    const cells = [next, { ...next, y: next.y + 1 }];
+    if (vy > 0) cells.push({ x: fx, y: fy + 2, z: fz });
+    for (const c of cells) {
+      if (danger(c.x, c.y, c.z)) throw new ActionError('Рядом лава — дальше копать опасно, остановился.');
+      const b = body.blockAt(c.x, c.y, c.z);
+      if (!b || AIR.test(b.name) || !b.solid) continue;
+      if (c.x === target.x && c.y === target.y && c.z === target.z) return true;
+      equipBestTool(body, b.name);
+      if (!(await body.dig(c))) throw new ActionError(`Не смог прокопать ${b.name} на пути`);
+    }
+    await body.goto({ x: next.x + 0.5, y: next.y, z: next.z + 0.5 }, 0.6, 6000).catch(() => {});
+  }
+  return body.hands.inReach(target, 4.5);
 }
 
 /** Лучший инструмент из хотбара под блок. */
@@ -51,15 +130,40 @@ async function approach(pal, pos, range = 3.5) {
   await body.goto({ x: pos.x + 0.5, y: pos.y, z: pos.z + 0.5 }, range, 30000).catch((e) => { throw new ActionError(`Не могу подойти: ${e.message}`); });
 }
 
+// какая кирка нужна, чтобы из блока что-то выпало (как в игре)
+const PICK_TIERS = ['wooden', 'stone', 'iron', 'diamond', 'netherite'];
+const PICK_TIERS_RU = { wooden: 'деревянная', stone: 'каменная', iron: 'железная', diamond: 'алмазная' };
+function pickaxeNeeded(name) {
+  if (/diamond_ore|gold_ore|emerald_ore|redstone_ore/.test(name)) return 'iron';
+  if (/iron_ore|copper_ore|lapis_ore/.test(name)) return 'stone';
+  if (/^(stone|cobblestone|deepslate|cobbled_deepslate|coal_ore|deepslate_coal_ore|andesite|diorite|granite|sandstone|furnace)$/.test(name)) return 'wooden';
+  if (/obsidian|ancient_debris/.test(name)) return 'diamond';
+  return null;
+}
+function hasPickaxe(body, tier) {
+  const need = PICK_TIERS.indexOf(tier);
+  return PICK_TIERS.some((t, i) => i >= need && body.inventory.count(`${t}_pickaxe`) > 0) || (need <= 1 && body.inventory.count('golden_pickaxe') > 0 && need === 0);
+}
+
 export async function collectBlocks(pal, blockName, count) {
   needPermission(pal, 'mine');
   const body = pal.bot;
+  if (body.gameMode !== 'creative') {
+    const m = blockMatcher(blockName);
+    const tier = pickaxeNeeded(m.name);
+    if (tier && !hasPickaxe(body, tier)) {
+      throw new ActionError(`Чтобы добыть ${m.name}, нужна ${PICK_TIERS_RU[tier]} кирка или лучше — без неё ничего не выпадет. Сначала скрафти её (craft_item ${tier}_pickaxe).`);
+    }
+  }
   count = Math.min(Math.max(1, Math.round(count || 1)), 64);
   let mined = 0; let lastError = '';
   for (let i = 0; i < count && !pal.interrupted; i++) {
-    const target = findBlocksNear(body, blockName, 24, 1)[0];
-    if (!target) { lastError = `рядом нет «${blockName}» (радиус 24)`; break; }
+    let target = findBlocksNear(body, blockName, 24, 1)[0];
+    // открытого нет — ищем закрытый (руда в толще, земля под травой) и прокапываемся к нему
+    if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false })[0];
+    if (!target) { lastError = `рядом нет «${blockName}» (искал в радиусе 24 и вглубь)`; break; }
     try {
+      if (!target.exposed && !body.hands.inReach(target, 4.5)) await tunnelTo(pal, target);
       await approach(pal, target);
       equipBestTool(body, target.name);
       const ok = await body.dig(target);
