@@ -185,7 +185,7 @@ export async function collectBlocks(pal, blockName, count) {
       const ok = await body.dig(target);
       if (!ok) { lastError = 'сервер не подтвердил ломание'; continue; }
       mined++;
-      await pickupDrops(pal, target);
+      await pickupDrops(pal, target, blockName);
     } catch (e) { lastError = e.message; if (pal.interrupted) break; }
   }
   if (!mined) throw new ActionError(`Не удалось добыть ${blockName}: ${lastError}`);
@@ -197,16 +197,19 @@ export async function collectBlocks(pal, blockName, count) {
   return `Добыл руками: ${fmt(gained)} (сломано блоков: ${mined}/${count}).${lastError ? ` Проблема: ${lastError}.` : ''} Инвентарь: ${fmt(after)}`;
 }
 
-/** Подобрать выпавшие предметы рядом (подойти вплотную — сервер сам кладёт их в инвентарь). */
-export async function pickupDrops(pal, near) {
+/** Подобрать выпавшие предметы рядом (подойти вплотную — сервер сам кладёт их в инвентарь). Сначала — то, что добывали. */
+export async function pickupDrops(pal, near, want) {
   const body = pal.bot;
-  await sleep(600); // предмет появляется не сразу и подбирается после короткой задержки
-  for (let i = 0; i < 4 && !pal.interrupted; i++) {
-    const drop = body.inventory.nearbyDrops(near, 6)[0];
+  const wanted = want ? blockMatcher(want) : null;
+  const isWanted = (d) => wanted && (wanted.test(d.name) || String(d.name).includes(String(want).replace(/s$/, '')) || /diamond|emerald|coal|raw_|lapis|redstone|quartz/.test(d.name));
+  await sleep(700); // предмет появляется не сразу и подбирается после короткой задержки
+  for (let i = 0; i < 8 && !pal.interrupted; i++) {
+    const drops = body.inventory.nearbyDrops(near, 6).sort((x, y) => (isWanted(y) ? 1 : 0) - (isWanted(x) ? 1 : 0));
+    const drop = drops[0];
+    if (!drop && i > 0) break;
     const to = drop ? drop.position : { x: near.x + 0.5, y: near.y, z: near.z + 0.5 };
-    await body.goto({ x: to.x, y: to.y, z: to.z }, 0.4, 5000).catch(() => {});
-    await sleep(500);
-    if (!body.inventory.nearbyDrops(near, 6).length) break;
+    await body.goto({ x: to.x, y: to.y, z: to.z }, 0.3, 5000).catch(() => {});
+    await sleep(600);
   }
   await body.inventory.resync().catch(() => {}); // подобранное сервер в слотах не присылает — сверяемся
 }
