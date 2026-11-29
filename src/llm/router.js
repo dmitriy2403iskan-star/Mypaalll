@@ -40,18 +40,39 @@ export async function chat({ provider, ...opts }) {
     throw new LimitExhaustedError(cfg.id, over);
   }
   let res;
+  // Новые модели Claude не принимают temperature — передаём её только остальным
+  const call = (extra = {}) => p.chat({ ...opts, ...extra, ...(cfg.type === 'anthropic' ? {} : { temperature }) });
+  const openrouter = cfg.type === 'openai' && /openrouter\.ai/.test(cfg.baseUrl || '');
   try {
-    // Новые модели Claude не принимают temperature — передаём её только остальным
-    res = await p.chat({ ...opts, ...(cfg.type === 'anthropic' ? {} : { temperature }) });
-  } catch (e) {
+    res = await call();
+  } catch (e0) {
+    let e = e0;
     const status = e.status ?? e.response?.status;
     if (e.headers) usage.live[cfg.id] = { ...usage.live[cfg.id], headers: parseHeaders(e.headers), updatedAt: Date.now() };
-    const limitErr = usage.recordError(cfg.id, status, e.body || e.message);
-    throw limitErr || e;
+    if (!(status === 402 && openrouter)) throw usage.recordError(cfg.id, status, e.body || e.message) || e;
+    // OpenRouter 402 — не всегда «нет денег»: часто «запрошено больше max_tokens, чем позволяет лимит ключа».
+    // Тогда повторяем с меньшим max_tokens; «деньги кончились» объявляем, только если баланс правда пуст.
+    const msg = providerMessage(e.body) || String(e.message);
+    const afford = Number(/afford\s+(\d+)/i.exec(msg)?.[1]);
+    if (afford >= 200) {
+      try { res = await call({ maxTokens: Math.max(150, afford - 64) }); } catch (e2) { e = e2; }
+    }
+    if (!res) {
+      const credits = await usage.refreshOpenRouterCredits(cfg.id, cfg.baseUrl, cfg.apiKey, { force: true });
+      if (credits && credits.remaining <= 0.05) throw usage.recordError(cfg.id, 402, e.body || e.message) || e;
+      const err = new Error(`OpenRouter отказал (402), хотя на балансе ${credits ? `$${credits.remaining.toFixed(2)}` : 'деньги, похоже, есть'}: ${msg.slice(0, 300)}. Проверь лимит самого ключа (OpenRouter → Keys → Credit limit) и цену модели.`);
+      err.status = 402;
+      throw err;
+    }
   }
   usage.record(cfg.id, { ...res.usage, headers: res.headers });
-  if (cfg.type === 'openai' && /openrouter\.ai/.test(cfg.baseUrl || '')) usage.refreshOpenRouterCredits(cfg.id, cfg.baseUrl, cfg.apiKey);
+  if (openrouter) usage.refreshOpenRouterCredits(cfg.id, cfg.baseUrl, cfg.apiKey);
   return res;
+}
+
+/** Текст ошибки провайдера из JSON-ответа ({"error":{"message":…}}). */
+function providerMessage(body) {
+  try { const j = JSON.parse(body); return j?.error?.message || j?.message || null; } catch { return body ? String(body).slice(0, 300) : null; }
 }
 
 /** Быстрая проверка ключа из веб-панели. */

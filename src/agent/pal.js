@@ -337,7 +337,11 @@ export class Pal extends EventEmitter {
     } catch (e) {
       this.log('error', `Мозг: ${e.message}`);
       // о закончившемся лимите уже предупредили спамом в чат — не дублируем
-      if (!(e instanceof LimitExhaustedError)) this.say('Хм, у меня что-то с головой (ошибка LLM). Проверь настройки ключей.');
+      if (!(e instanceof LimitExhaustedError)) {
+        // одна и та же ошибка — не чаще раза в минуту, без спама в чат
+        const short = e.status === 402 ? 'OpenRouter отказал (402), хотя деньги есть — проверь лимит ключа в OpenRouter (подробности в журнале панели).' : 'Хм, у меня что-то с головой (ошибка LLM). Проверь настройки ключей.';
+        if (short !== this._lastErrSay || Date.now() - (this._lastErrAt || 0) > 60_000) { this._lastErrSay = short; this._lastErrAt = Date.now(); this.say(short); }
+      }
     } finally {
       this.busy = false;
       this.currentAction = null;

@@ -282,3 +282,21 @@ test('Охрана построек: дом не ресурс, камень у �
   const pb = planBox({ ops: [{ x: 0, y: 0, z: 0, block: 'stone' }, { x: 3, y: 5, z: 3, block: 'gold_block' }] }, { x: 1, y: 64, z: 1 });
   assert.equal(overlapZone(zonePal, pb.box)?.name, 'статуя', 'поверх постройки не строим');
 });
+
+test('OpenRouter 402 «can only afford» — повтор с меньшим max_tokens, без «лимит исчерпан»', async () => {
+  const { registerProvider, chat } = await import('../src/llm/router.js');
+  const calls = [];
+  registerProvider('openrouter', {
+    async chat(o) {
+      calls.push(o.maxTokens);
+      if (calls.length === 1) { const e = new Error('402'); e.status = 402; e.body = JSON.stringify({ error: { message: 'This request requires more credits, or fewer max_tokens. You requested up to 2048 tokens, but can only afford 1500.', code: 402 } }); throw e; }
+      return { text: 'ok', toolCalls: [], usage: {} };
+    },
+  });
+  let exhausted = false;
+  usage.once('exhausted', () => { exhausted = true; });
+  const r = await chat({ provider: 'openrouter', system: 's', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(r.text, 'ok');
+  assert.equal(calls[1], 1436, 'повтор с max_tokens ниже доступного');
+  assert.equal(exhausted, false, 'никакого спама «лимит исчерпан»');
+});

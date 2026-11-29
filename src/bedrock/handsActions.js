@@ -3,7 +3,7 @@ import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
 import { fmt } from '../building/executor.js';
 import { resolveBlock } from './blocks.js';
-import { protectedReason, zonesOf, isArtificial } from './protect.js';
+import { protectedReason, makeProtector, isArtificial } from './protect.js';
 import { ensurePickaxe, torchIfDark, makeRoom, replantSaplings } from './habits.js';
 
 /** Имена предмета/блока в этой версии Bedrock: oak_door → wooden_door, oak_planks → planks (1.16), red_bed → bed… */
@@ -327,9 +327,9 @@ export async function collectBlocks(pal, blockName, count) {
   let mined = 0; let lastError = '';
   const before = { ...body.inventory.summary() };
   // ресурсы — только из природы: постройки (дома, статуи, всё рядом с ними) не трогаем
-  const zones = zonesOf(pal);
+  const guard = makeProtector(pal); // кэш: проверка «постройка ли» без подвисаний
   let skipped = 0;
-  const skip = (x, y, z) => { if (protectedReason(pal, x, y, z, { zones })) { skipped++; return true; } return false; };
+  const skip = (x, y, z) => { if (guard(x, y, z)) { skipped++; return true; } return false; };
   const matcher = blockMatcher(blockName);
   const torch = {}; const stumps = [];
   for (let i = 0; i < count && !pal.interrupted; i++) {

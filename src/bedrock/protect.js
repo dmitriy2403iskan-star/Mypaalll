@@ -24,19 +24,40 @@ export function zoneAt(pal, x, y, z, pad = 1) {
  * Можно ли брать этот блок как ресурс: не в постройке, сам не «построенный» и рядом (2 блока) нет построенного.
  * Возвращает причину запрета или null.
  */
-export function protectedReason(pal, x, y, z, { zones } = {}) {
+export function protectedReason(pal, x, y, z, { zones, cache } = {}) {
   const body = pal.bot;
   const zs = zones || zonesOf(pal);
   const zn = zs.find((q) => inBox(q, x, y, z, 1));
   if (zn) return `это постройка «${zn.name}»`;
-  const own = body.blockAt(x, y, z)?.name;
-  if (isArtificial(own)) return `${own} — часть постройки`;
+  // cache: «построенный ли блок в клетке» — соседи у соседних клеток общие, без кэша поиск ресурса
+  // делает сотни тысяч обращений к миру и бот подвисает
+  const art = (bx, by, bz) => {
+    if (!cache) { const n = body.blockAt(bx, by, bz)?.name; return isArtificial(n) ? n : null; }
+    const k = `${bx},${by},${bz}`;
+    let v = cache.get(k);
+    if (v === undefined) { const n = body.blockAt(bx, by, bz)?.name; v = isArtificial(n) ? n : null; cache.set(k, v); }
+    return v;
+  };
+  const own = art(x, y, z);
+  if (own) return `${own} — часть постройки`;
   for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) {
     if (!dx && !dy && !dz) continue;
-    const n = body.blockAt(x + dx, y + dy, z + dz)?.name;
-    if (isArtificial(n)) return `рядом постройка (${n})`;
+    const n = art(x + dx, y + dy, z + dz);
+    if (n) return `рядом постройка (${n})`;
   }
   return null;
+}
+
+/** Быстрая проверка для поиска ресурсов: общий кэш и запомненный ответ по каждой клетке. */
+export function makeProtector(pal) {
+  const zones = zonesOf(pal);
+  const cache = new Map(); const answers = new Map();
+  return (x, y, z) => {
+    const k = `${x},${y},${z}`;
+    if (!answers.has(k)) answers.set(k, protectedReason(pal, x, y, z, { zones, cache }));
+    if (cache.size > 400000) cache.clear();
+    return answers.get(k);
+  };
 }
 
 /** Границы плана в мировых координатах + материалы. */

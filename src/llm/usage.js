@@ -107,7 +107,7 @@ class UsageTracker extends EventEmitter {
     }
     if (live?.credits?.total > 0) {
       const c = live.credits;
-      out.push({ percent: Math.max(0, 100 * c.remaining / c.total), reason: `баланс: $${c.remaining.toFixed(2)} из $${c.total.toFixed(2)}` });
+      out.push({ percent: Math.max(0, 100 * c.remaining / c.total), reason: `${c.source || 'баланс'}: $${c.remaining.toFixed(2)} из $${c.total.toFixed(2)}` });
     }
     if (!out.length) return null;
     return out.sort((a, b) => a.percent - b.percent)[0];
@@ -120,7 +120,8 @@ class UsageTracker extends EventEmitter {
     if (!r) return;
     if (r.percent <= 0.01) this.alert(provider, 'exhausted', r);
     else if (r.percent <= cfg.warnAtPercent) this.alert(provider, 'warning', r);
-    else if (r.percent > cfg.warnAtPercent * 2 && this.alerted[provider]) delete this.alerted[provider]; // лимит восстановился
+    // лимит восстановился — снова можно предупреждать, но не раньше паузы (иначе каждый удачный ответ «перезаряжает» спам)
+    else if (r.percent > cfg.warnAtPercent * 2 && this.alerted[provider] && Date.now() - this.alerted[provider].at > (cfg.cooldownMinutes ?? 15) * 60_000) delete this.alerted[provider];
   }
 
   /** Не спамим бесконечно: один раз на «эпизод» + повтор не раньше cooldown. */
@@ -144,23 +145,28 @@ class UsageTracker extends EventEmitter {
   }
 
   /** OpenRouter: баланс ключа (не чаще раза в минуту). */
-  async refreshOpenRouterCredits(provider, baseUrl, apiKey) {
-    if (!apiKey || Date.now() - (this.creditsCheckedAt[provider] || 0) < 60_000) return;
+  async refreshOpenRouterCredits(provider, baseUrl, apiKey, { force = false } = {}) {
+    if (!apiKey) return null;
+    if (!force && Date.now() - (this.creditsCheckedAt[provider] || 0) < 60_000) return this.live[provider]?.credits || null;
     this.creditsCheckedAt[provider] = Date.now();
     const base = baseUrl.replace(/\/$/, '');
     const headers = { Authorization: `Bearer ${apiKey}` };
     try {
       const key = await (await fetch(`${base}/key`, { headers, signal: AbortSignal.timeout(8000) })).json();
       const d = key?.data;
-      if (d?.limit > 0 && d.limit_remaining !== null && d.limit_remaining !== undefined) {
-        this.setCredits(provider, { total: d.limit, remaining: d.limit_remaining, source: 'key limit' });
-        return;
-      }
-      const cr = await (await fetch(`${base}/credits`, { headers, signal: AbortSignal.timeout(8000) })).json();
-      if (cr?.data?.total_credits > 0) {
-        this.setCredits(provider, { total: cr.data.total_credits, remaining: cr.data.total_credits - cr.data.total_usage, source: 'credits' });
-      }
-    } catch { /* баланс не критичен */ }
+      let keyLimit = null;
+      if (d?.limit > 0 && d.limit_remaining !== null && d.limit_remaining !== undefined) keyLimit = { total: d.limit, remaining: d.limit_remaining, source: 'лимит ключа' };
+      // баланс аккаунта (/credits отвечает не на все ключи — тогда остаётся лимит ключа)
+      let account = null;
+      try {
+        const cr = await (await fetch(`${base}/credits`, { headers, signal: AbortSignal.timeout(8000) })).json();
+        if (cr?.data?.total_credits > 0) account = { total: cr.data.total_credits, remaining: cr.data.total_credits - cr.data.total_usage, source: 'баланс аккаунта' };
+      } catch { /* */ }
+      // реально доступно — меньшее из двух
+      const credits = keyLimit && account ? (keyLimit.remaining <= account.remaining ? keyLimit : account) : keyLimit || account;
+      if (credits) this.setCredits(provider, credits);
+      return credits;
+    } catch { return this.live[provider]?.credits || null; /* баланс не критичен */ }
   }
 }
 
