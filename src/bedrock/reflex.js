@@ -3,6 +3,7 @@ import { settings } from '../config.js';
 import { modeProfile } from '../agent/modes.js';
 import { isHostileType } from './flayer/entities.js';
 import { fight, eatBest } from './handsActions.js';
+import { idleTick } from './habits.js';
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
@@ -41,7 +42,7 @@ export class BedrockReflex {
     const cfg = settings.get().reflex || {};
     const mp = modeProfile(body.gameMode).reflex;
     const guarding = pal.mode?.type === 'guard';
-    if (!mp.flee && !mp.defend && !mp.eat && !guarding) return;
+    if (!mp.flee && !mp.defend && !mp.eat && !guarding) { if (!this.busy && Date.now() - (this.lastIdle || 0) > 1000) { this.lastIdle = Date.now(); this.busy = true; try { await idleTick(pal); } finally { this.busy = false; } } return; }
     const me = body.movement.position;
     const hostile = (from, r) => body.entities.nearest(from, (e) => isHostileType(e.type), r);
     this.busy = true;
@@ -77,8 +78,10 @@ export class BedrockReflex {
       // 3. Еда
       if (mp.eat && cfg.autoEat !== false && body.food <= 14) {
         const ate = await eatBest(pal);
-        if (ate) pal.log('reflex', `Поел: ${ate}`);
+        if (ate) { pal.log('reflex', `Поел: ${ate}`); return; }
       }
+      // 4. Без дела — смотрю на игрока рядом, подбираю брошенное мне
+      if (body.gameMode !== 'spectator' && Date.now() - (this.lastIdle || 0) > 1000) { this.lastIdle = Date.now(); await idleTick(pal); }
     } finally {
       this.busy = false;
     }

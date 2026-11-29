@@ -4,6 +4,7 @@ import { house, simple, custom, billOfMaterials } from '../building/blueprints.j
 import { fmt } from '../building/executor.js';
 import { resolveBlock } from './blocks.js';
 import { protectedReason, zonesOf, isArtificial } from './protect.js';
+import { ensurePickaxe, torchIfDark, dropJunkIfFull, replantSaplings } from './habits.js';
 
 /** Имена предмета/блока в этой версии Bedrock: oak_door → wooden_door, oak_planks → planks (1.16), red_bed → bed… */
 export function bedrockNames(body, name) {
@@ -107,7 +108,7 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
  *  - по прямой — тоннель 1x2; вверх — ступеньками с прыжком.
  * Никогда не копает прямо под себя. Останавливается у лавы, воды, обрыва и построек.
  */
-export async function tunnelTo(pal, target) {
+export async function tunnelTo(pal, target, torch = {}) {
   const body = pal.bot;
   const at = (x, y, z) => body.blockAt(x, y, z);
   const open = (x, y, z) => { const b = at(x, y, z); return !b || AIR.test(b.name) || !b.solid; };
@@ -163,6 +164,7 @@ export async function tunnelTo(pal, target) {
     let drop = 0;
     while (drop < 4 && open(dest.x, dest.y - 1 - drop, dest.z)) drop++;
     if (drop >= 4) throw new ActionError('Впереди обрыв или пещера — спускаться туда опасно.');
+    await torchIfDark(pal, torch).catch(() => {}); // в шахте — факел на стену каждые ~7 блоков
     const before = `${fx},${fy},${fz}`;
     await body.goto({ x: dest.x + 0.5, y: dest.y, z: dest.z + 0.5 }, 0.5, 6000).catch(() => {});
     const p2 = body.movement.position;
@@ -312,6 +314,8 @@ export async function collectBlocks(pal, blockName, count) {
   if (body.gameMode !== 'creative') {
     const m = blockMatcher(blockName);
     const tier = pickaxeNeeded(m.name);
+    // нет кирки — как игрок, сначала крафтит её сам из того, что есть
+    if (tier && !hasPickaxe(body, tier)) await ensurePickaxe(pal, tier, () => hasPickaxe(body, tier));
     if (tier && !hasPickaxe(body, tier)) {
       throw new ActionError(`Чтобы добыть ${m.name}, нужна ${PICK_TIERS_RU[tier]} кирка или лучше — без неё ничего не выпадет. Сначала скрафти её (craft_item ${tier}_pickaxe).`);
     }
@@ -326,24 +330,32 @@ export async function collectBlocks(pal, blockName, count) {
   const zones = zonesOf(pal);
   let skipped = 0;
   const skip = (x, y, z) => { if (protectedReason(pal, x, y, z, { zones })) { skipped++; return true; } return false; };
+  const matcher = blockMatcher(blockName);
+  const torch = {}; const stumps = [];
   for (let i = 0; i < count && !pal.interrupted; i++) {
+    // полный инвентарь — выкинуть хлам, а не бросать работу
+    if (!(await dropJunkIfFull(pal, (n) => matcher.test(n)))) { lastError = 'инвентарь полон'; break; }
     let target = findBlocksNear(body, blockName, 24, 1, { skip })[0];
     // открытого нет — ищем закрытый (руда в толще, земля под травой) и прокапываемся к нему
     if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false, skip })[0];
     if (!target) { lastError = `рядом нет природного «${blockName}» (искал в радиусе 24 и вглубь${skipped ? '; блоки построек не трогаю' : ''})`; break; }
     try {
-      if (!target.exposed) await tunnelTo(pal, target);
+      if (!target.exposed) await tunnelTo(pal, target, torch);
       await approach(pal, target);
       await equipBestTool(body, target.name);
       const ok = await body.dig(target);
       if (!ok) { lastError = 'сервер не подтвердил ломание'; continue; }
       mined++;
+      // ствол дерева на земле — сюда потом посадить саженец
+      if (/(_log|_stem)$|^log2?$/.test(target.name) && /dirt|grass_block|podzol/.test(body.blockAt(target.x, target.y - 1, target.z)?.name || '')) stumps.push({ x: target.x, y: target.y, z: target.z });
       await pickupDrops(pal, target, blockName, { resync: false });
+      await torchIfDark(pal, torch).catch(() => {});
     } catch (e) { lastError = e.message; if (pal.interrupted) break; }
   }
   if (!mined) throw new ActionError(`Не удалось добыть ${blockName}: ${lastError}`);
   // что-то осталось лежать (скатилось, упало ниже) — одним проходом в конце
   if (body.inventory.nearbyDrops(body.movement.position, 8).length) await pickupItems(pal, 8, 6).catch(() => {});
+  if (stumps.length) { await pickupItems(pal, 10, 8).catch(() => {}); await replantSaplings(pal, stumps).catch(() => {}); } // листва осыпается — саженцы подбираются
   await body.inventory.resync().catch(() => {});
   // что реально прибавилось (сломать мало — надо, чтобы выпало и подобралось)
   const after = body.inventory.summary(); const gained = {};
