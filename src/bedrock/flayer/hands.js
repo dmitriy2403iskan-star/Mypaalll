@@ -148,6 +148,7 @@ export class Hands {
     const ba = this.md.protocol.types.packet_player_auth_input?.[1]?.find((f) => f.name === 'block_action');
     const newLayout = /"option"/.test(JSON.stringify(ba?.type?.[0] ?? '')) || (ba && !JSON.stringify(ba).includes('"switch"'));
     this.itemUseActions = !newLayout && Object.values(this.md.protocol.types.Action?.[1]?.mappings || {}).includes('start_item_use_on');
+    this.newBlockActions = Boolean(newLayout); // 1.26.60+: часть действий (start_item_use_on, creative_player_destroy_block) рвёт соединение
   }
 
   eye() { const p = this.movement.position; return new Vec3(p.x, p.y + EYE, p.z); }
@@ -223,6 +224,12 @@ export class Hands {
 
   /** Ломание, которое считает сервер: start/continue/stop внутри player_auth_input. */
   async digAuth(p, face, ms, creative) {
+    // в креативе ломание мгновенное; отдельное действие «креативного ломания» новые версии не принимают
+    if (creative && this.newBlockActions) {
+      this.movement.blockActions.push({ action: 'start_break', position: p, face }, { action: 'predict_break', position: p, face }, { action: 'stop_break', position: p, face });
+      this.swing();
+      return;
+    }
     this.movement.blockActions.push({ action: creative ? 'creative_player_destroy_block' : 'start_break', position: p, face });
     const ticks = Math.ceil(ms / 50) + 2;
     for (let t = 0; t < ticks; t++) {

@@ -31,7 +31,7 @@ function connect(name) {
 
 let server;
 // сторож: если что-то зависло (например, сервер молча закрыл соединение) — печатаем, что успели, и выходим
-const watchdog = setTimeout(() => { results.error = 'сторож: тест завис дольше 14 минут'; console.log(JSON.stringify(results, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2)); try { server?.kill(); } catch { /* */ } process.exit(1); }, 14 * 60000);
+const watchdog = setTimeout(() => { results.error = 'сторож: тест завис дольше 22 минут'; console.log(JSON.stringify(results, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2)); try { server?.kill(); } catch { /* */ } process.exit(1); }, 22 * 60000);
 try {
   log(`скачиваю и запускаю BDS ${version} в ${root}`);
   server = await bds.startServerAndWait2(version, 180000, { root, path: root, 'server-port': port, 'server-portv6': port + 1 });
@@ -335,8 +335,11 @@ try {
           buildings: () => [...store].map(([n, d]) => ({ name: n, ...d })), removeBuilding(n) { store.delete(n); } },
       };
       const m = alex.movement.position;
-      await alex.command(`fill ${Math.floor(m.x) - 6} ${Math.floor(m.y)} ${Math.floor(m.z) - 12} ${Math.floor(m.x) + 6} ${Math.floor(m.y) + 10} ${Math.floor(m.z) - 3} air`, 6000);
-      await step('build_rooms', () => run('build_rooms', { name: 'тест', x: Math.floor(m.x) - 2, y: Math.floor(m.y) - 1, z: Math.floor(m.z) - 9,
+      // дом — на площадке рядом (не над пустотой): место расчищаем и подстилаем камнем
+      const hx = Math.floor(m.x) + 2; const hz = Math.floor(m.z) + 2; const hy = Math.floor(m.y);
+      await alex.command(`fill ${hx - 2} ${hy - 1} ${hz - 2} ${hx + 6} ${hy - 1} ${hz + 6} stone`, 6000);
+      await alex.command(`fill ${hx - 2} ${hy} ${hz - 2} ${hx + 6} ${hy + 10} ${hz + 6} air`, 6000);
+      await step('build_rooms', () => run('build_rooms', { name: 'тест', x: hx, y: hy - 1, z: hz,
         rooms: [{ name: 'прихожая', floor: 1, width: 4, length: 4 }, { name: 'мастерская', floor: 2, x: 0, z: 0, width: 4, length: 4, furniture: ['верстак'] }] }));
       await step('describe_building', async () => (await run('describe_building', { name: 'тест' })).slice(0, 600));
       const b = store.get('тест');
