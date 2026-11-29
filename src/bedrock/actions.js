@@ -9,6 +9,7 @@ import { isHostileType as isHostileT } from './flayer/entities.js';
 import { getCreative, findBlocksNear as findNear } from './handsActions.js';
 import { roomsPlan, roomBoxes, describeBuilding, findRoom, roomDemolition, itemName, floorTitle } from '../building/rooms.js';
 import { harvestCrops } from './handsActions.js';
+import { protectedReason, planBox, overlapZone, zonesOf, zoneAt, isArtificial } from './protect.js';
 import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight } from './handsActions.js';
 
 // Bedrock: ladder facing_direction 2=north 3=south 4=west 5=east (куда «смотрит» лестница)
@@ -74,7 +75,26 @@ function originFor(pal, args) {
   return { x: Math.floor(me.x) + 2, y: Math.floor(me.y), z: Math.floor(me.z) + 2 };
 }
 
+/** Стройка + охрана: не строим поверх чужой постройки, построенное запоминаем как охраняемую зону. */
 async function build(pal, plan, args, title) {
+  const origin = originFor(pal, args);
+  const pb = planBox(plan, origin);
+  const base = String(args.name || args.remember_as || title.replace(/[«»]/g, '') || 'постройка').toLowerCase();
+  if (pb) {
+    const hit = overlapZone(pal, pb.box, args.add || args._rebuild ? base : null);
+    if (hit) throw new ActionError(`Здесь уже стоит «${hit.name}» (${hit.x1} ${hit.y1} ${hit.z1} — ${hit.x2} ${hit.y2} ${hit.z2}). Поверх построек не строю — выбери место рядом (x, z) или попроси разобрать её.`);
+  }
+  const res = await buildRaw(pal, plan, { ...args, x: origin.x, y: origin.y, z: origin.z }, title);
+  if (!args.dry_run && pb) {
+    const zones = pal.memory.zones();
+    let name = base; let k = 2;
+    while (zones.some((z) => z.name === name) && !(args.add || args._rebuild)) name = `${base} ${k++}`;
+    pal.memory.addZone(name, pb.box, pb.materials);
+  }
+  return res;
+}
+
+async function buildRaw(pal, plan, args, title) {
   const origin = originFor(pal, args);
   // выживание: строим руками из своего инвентаря, как в Java; креатив — быстро командами
   if (pal.gameMode !== 'creative' && handsReady(pal) && args.use_commands !== true) {
@@ -173,12 +193,119 @@ function findInRooms(body, rooms, item) {
   return found.sort((a, c) => Math.hypot(a.x - me.x, a.y - me.y, a.z - me.z) - Math.hypot(c.x - me.x, c.y - me.y, c.z - me.z));
 }
 
+// ---------------------------------------------------------------- разбор постройки по просьбе игрока
+// природный рельеф: его при разборе не трогаем (статуя стоит на земле — земля остаётся)
+const TERRAIN = /^(dirt|grass_block|grass|coarse_dirt|podzol|mycelium|rooted_dirt|mud|clay|sand|red_sand|gravel|stone|deepslate|andesite|diorite|granite|tuff|calcite|netherrack|bedrock|snow|snow_layer|ice|packed_ice|water|flowing_water|lava|flowing_lava|moss_block|dripstone_block|terracotta|sandstone|red_sandstone|end_stone|soul_sand|soul_soil|basalt|blackstone)$|_ore$|leaves|_log$|^log2?$/;
+
+/** Блок, на который смотрит игрок (луч от глаз по направлению взгляда). */
+function lookedAt(body, pl) {
+  if (!pl?.position || !Number.isFinite(pl.yaw)) return null;
+  const yaw = (pl.yaw * Math.PI) / 180; const pitch = ((pl.pitch || 0) * Math.PI) / 180;
+  const d = { x: -Math.sin(yaw) * Math.cos(pitch), y: -Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) };
+  const e = { x: pl.position.x, y: pl.position.y + 1.62, z: pl.position.z };
+  for (let t = 0.5; t < 48; t += 0.25) {
+    const x = Math.floor(e.x + d.x * t); const y = Math.floor(e.y + d.y * t); const z = Math.floor(e.z + d.z * t);
+    const b = body.blockAt(x, y, z);
+    if (b && b.solid) return { x, y, z, name: b.name };
+  }
+  return null;
+}
+
+async function demolish(pal, { name, x, y, z, player }) {
+  const body = pal.bot;
+  const air = (n) => !n || /^(air|cave_air|void_air)$/.test(n);
+  let zones = []; let seed = null;
+  if (name) {
+    const q = String(name).toLowerCase();
+    zones = zonesOf(pal).filter((zn) => zn.name === q);
+    if (!zones.length) zones = zonesOf(pal).filter((zn) => zn.name.includes(q) || q.includes(zn.name));
+    if (!zones.length) throw new ActionError(`Не помню постройку «${name}». Помню: ${[...new Set(zonesOf(pal).map((zn) => zn.name))].join(', ') || 'ничего'}. Можно показать: посмотри на неё и скажи «разбери вот это».`);
+    zones = zonesOf(pal).filter((zn) => zn.name === zones[0].name);
+  } else {
+    if (x !== undefined && z !== undefined) seed = { x: Math.floor(x), y: Math.floor(y ?? body.movement.position.y), z: Math.floor(z) };
+    else {
+      const pl = body.findPlayer(player || pal.owner?.());
+      seed = lookedAt(body, pl);
+      // не видно взгляда — ближайший блок постройки возле игрока
+      if (!seed && pl?.position) {
+        const p = pl.position; let bd = Infinity;
+        for (let dx = -10; dx <= 10; dx++) for (let dy = -3; dy <= 10; dy++) for (let dz = -10; dz <= 10; dz++) {
+          const bx = Math.floor(p.x) + dx; const by = Math.floor(p.y) + dy; const bz = Math.floor(p.z) + dz;
+          const n = body.blockAt(bx, by, bz)?.name;
+          const dd = Math.hypot(dx, dy, dz);
+          if (isArtificial(n) && dd < bd) { bd = dd; seed = { x: bx, y: by, z: bz, name: n }; }
+        }
+      }
+      if (!seed) throw new ActionError('Не понял, какую постройку разбирать. Посмотри прямо на неё или назови её / дай координаты.');
+    }
+    const zn = zoneAt(pal, seed.x, seed.y, seed.z, 0);
+    if (zn) zones = zonesOf(pal).filter((q) => q.name === zn.name);
+  }
+  // клетки для разбора
+  const cells = [];
+  if (zones.length) {
+    const mats = new Set(zones.flatMap((zn) => zn.materials || []));
+    const seen = new Set();
+    for (const zn of zones) for (let bx = zn.x1; bx <= zn.x2; bx++) for (let by = zn.y1; by <= zn.y2; by++) for (let bz = zn.z1; bz <= zn.z2; bz++) {
+      const k = `${bx},${by},${bz}`; if (seen.has(k)) continue; seen.add(k);
+      const n = body.blockAt(bx, by, bz)?.name;
+      if (air(n) || /water|lava/.test(n)) continue;
+      // своё построенное (материалы постройки и мебель), природный рельеф внутри границ — не трогаем
+      if (mats.size && !mats.has(n) && TERRAIN.test(n) && !isArtificial(n)) continue;
+      cells.push({ x: bx, y: by, z: bz, name: n });
+    }
+  } else {
+    // незапомненная постройка: все связанные с этой точкой блоки, кроме природного рельефа
+    const ok = (n) => !air(n) && !/water|lava/.test(n) && (isArtificial(n) || !TERRAIN.test(n));
+    const start = body.blockAt(seed.x, seed.y, seed.z)?.name;
+    if (!ok(start)) throw new ActionError(`Там ${start || 'пусто'} — это природный блок, а не постройка. Покажи точнее.`);
+    const seen = new Set([`${seed.x},${seed.y},${seed.z}`]); const queue = [seed];
+    while (queue.length && cells.length < 5000) {
+      const c = queue.shift();
+      cells.push({ ...c, name: body.blockAt(c.x, c.y, c.z)?.name });
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const n2 = { x: c.x + dx, y: c.y + dy, z: c.z + dz };
+        const k = `${n2.x},${n2.y},${n2.z}`;
+        if (seen.has(k) || Math.hypot(n2.x - seed.x, n2.z - seed.z) > 40) continue;
+        seen.add(k);
+        if (ok(body.blockAt(n2.x, n2.y, n2.z)?.name)) queue.push(n2);
+      }
+    }
+  }
+  if (!cells.length) throw new ActionError('Разбирать нечего — постройки там уже нет.');
+  // сверху вниз, внутри слоя — к ближайшему
+  const order = []; const layers = new Map();
+  for (const c of cells) { if (!layers.has(c.y)) layers.set(c.y, []); layers.get(c.y).push(c); }
+  let cur = body.movement.position;
+  for (const ly of [...layers.keys()].sort((a, b) => b - a)) {
+    const left = layers.get(ly);
+    while (left.length) {
+      let bi = 0; let bd = Infinity;
+      for (let i = 0; i < left.length; i++) { const d = Math.hypot(left[i].x - cur.x, left[i].z - cur.z); if (d < bd) { bd = d; bi = i; } }
+      cur = left.splice(bi, 1)[0]; order.push(cur);
+    }
+  }
+  let done = 0; let fails = 0; let lastErr = '';
+  for (const c of order) {
+    if (pal.interrupted) break;
+    try { await breakOne(pal, c); done++; } catch (e) { fails++; lastErr = e.message; }
+    if (body.gameMode !== 'creative' && done && done % 24 === 0) await pickupItems(pal, 8, 6).catch(() => {});
+  }
+  if (body.gameMode !== 'creative') await pickupItems(pal, 12, 12).catch(() => {});
+  const label = zones[0]?.name || cells[0].name;
+  if (zones.length && !pal.interrupted && done >= cells.length * 0.9) {
+    pal.memory.removeZone(zones[0].name);
+    if (pal.memory.getBuilding(zones[0].name)) pal.memory.removeBuilding(zones[0].name);
+  }
+  return `Разобрал «${label}»: ${done} из ${cells.length} блоков.${fails ? ` Не вышло ${fails}: ${lastErr}` : ''}`;
+}
+
 const ROOM_ITEM = { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] };
 
 export default [
   {
     name: 'collect_blocks',
-    description: 'Добыть блоки руками (подойти, сломать, подобрать). Можно часть имени: "log" — любые брёвна. Лучший инструмент из хотбара берётся сам.',
+    description: 'Добыть природные блоки (постройки не трогает). "log" — любые брёвна.',
     parameters: { type: 'object', properties: { block: { type: 'string' }, count: { type: 'number' } }, required: ['block'] },
     async run(pal, { block, count = 1 }) {
       if (!handsReady(pal)) throw new ActionError(notReady(pal));
@@ -187,7 +314,7 @@ export default [
   },
   {
     name: 'craft_item',
-    description: 'Скрафтить предмет руками по рецептам сервера: 2x2 в инвентаре, 3x3 у верстака (верстак найдётся рядом, будет поставлен или скрафчен). Примеры: oak_planks, stick, crafting_table, wooden_pickaxe, furnace, torch.',
+    description: 'Скрафтить предмет (верстак найдётся, поставится или скрафтится сам).',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number', description: 'Сколько предметов нужно получить' } }, required: ['item'] },
     async run(pal, { item, count = 1 }) {
       if (!handsReady(pal)) throw new ActionError(notReady(pal));
@@ -205,10 +332,12 @@ export default [
   },
   {
     name: 'break_block',
-    description: 'Сломать блок руками по координатам.',
-    parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }, required: ['x', 'y', 'z'] },
-    async run(pal, { x, y, z }) {
+    description: 'Сломать блок по координатам. Блок постройки — только по прямой просьбе игрока (player_asked=true).',
+    parameters: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' }, player_asked: { type: 'boolean' } }, required: ['x', 'y', 'z'] },
+    async run(pal, { x, y, z, player_asked }) {
       if (!handsReady(pal)) throw new ActionError(notReady(pal));
+      const why = player_asked ? null : protectedReason(pal, Math.floor(x), Math.floor(y), Math.floor(z));
+      if (why) throw new ActionError(`Не ломаю: ${why}. Постройки разбираю только по прямой просьбе игрока.`);
       return breakOne(pal, { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) });
     },
   },
@@ -335,7 +464,7 @@ export default [
   },
   {
     name: 'give_items',
-    description: 'Передать предметы игроку: подойти и выбросить ему (как в Java). В креативе выдаёт командой /give.',
+    description: 'Передать предметы игроку (подойти и бросить).',
     parameters: { type: 'object', properties: { player: { type: 'string' }, item: { type: 'string' }, count: { type: 'number' } }, required: ['player', 'item'] },
     async run(pal, { player, item, count = 1 }) {
       const name = String(item).replace(/^minecraft:/, '');
@@ -428,7 +557,7 @@ export default [
   },
   {
     name: 'smelt_item',
-    description: 'Переплавить предметы в печке (raw_iron → iron_ingot, sand → glass, beef → cooked_beef, cobblestone → stone). Печь найдётся рядом, будет поставлена или скрафчена.',
+    description: 'Переплавить в печке (raw_iron, sand, beef…). Печь найдётся или поставится сама.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] },
     async run(pal, { item, count = 1 }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return smeltItem(pal, item, count); },
   },
@@ -464,7 +593,7 @@ export default [
       // этажи от игрока (1,2,0) → номера плана (0,1,-1)
       const rooms = (args.rooms || []).map((r) => ({ ...r, floor: planFloor(r.floor ?? 1) ?? 0 }));
       const plan = roomsPlan({ ...(old?.materials ? { wall_material: old.materials.wall, floor_material: old.materials.floor, roof_material: old.materials.roof, window_material: old.materials.window, basement_material: old.materials.basement } : {}), ...args, floor_height: fh, name, rooms }, old ? old.rooms.map(rel) : []);
-      const result = await build(pal, plan, { ...args, x: origin.x, y: origin.y, z: origin.z }, old ? `Пристройка к «${name}»` : `«${name}»`);
+      const result = await build(pal, plan, { ...args, name, _rebuild: Boolean(old), x: origin.x, y: origin.y, z: origin.z }, old ? `Пристройка к «${name}»` : `«${name}»`);
       if (!args.dry_run) {
         const boxes = roomBoxes(plan.rooms, origin, plan.floorHeight);
         pal.memory.saveBuilding(name, { origin, floorHeight: plan.floorHeight, materials: plan.materials, rooms: [...(old?.rooms || []).filter((r) => !boxes.some((b) => b.name === r.name && b.floor === r.floor)), ...boxes] });
@@ -485,7 +614,7 @@ export default [
   },
   {
     name: 'remove_in_building',
-    description: 'Убрать предметы в доме: «убери верстак на 2 этаже», «убери все сундуки из кухни». Сам дойдёт до нужного этажа/комнаты и сломает. floor — как говорит игрок (1, 2, 0 — подвал). Без count — убирает все найденные в указанном месте.',
+    description: 'Убрать предметы в доме («убери верстак на 2 этаже»). floor: 1, 2, 0 — подвал. Без count — все найденные.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, building: { type: 'string' }, room: { type: 'string' }, floor: { type: 'number' }, count: { type: 'number' } }, required: ['item'] },
     async run(pal, { item, building, room, floor, count }) {
       if (!handsReady(pal)) throw new ActionError(notReady(pal));
@@ -502,7 +631,7 @@ export default [
   },
   {
     name: 'place_in_building',
-    description: 'Поставить предмет в комнату дома у стены: «поставь сундук в спальню», «добавь 2 печи на кухню». В креативе предмет берётся из меню креатива.',
+    description: 'Поставить предмет в комнату дома у стены («поставь сундук в спальню»).',
     parameters: { type: 'object', properties: { ...ROOM_ITEM.properties, room: { type: 'string' }, building: { type: 'string' }, floor: { type: 'number' } }, required: ['item', 'room'] },
     async run(pal, { item, count = 1, room, building, floor }) {
       if (!handsReady(pal)) throw new ActionError(notReady(pal));
@@ -528,7 +657,7 @@ export default [
   },
   {
     name: 'remove_room',
-    description: 'Снести комнату дома целиком («мне эта комната не нужна»): стены, пол, потолок и всё внутри. Общие стены с соседними комнатами остаются. Дом в памяти обновится.',
+    description: 'Снести комнату дома целиком (общие стены с соседями остаются).',
     parameters: { type: 'object', properties: { room: { type: 'string' }, building: { type: 'string' }, floor: { type: 'number' } }, required: ['room'] },
     async run(pal, { room, building, floor }) {
       if (!handsReady(pal)) throw new ActionError(notReady(pal));
@@ -572,6 +701,12 @@ export default [
       if (args.name) plan.summary = `${args.name} (${plan.summary})`;
       return build(pal, plan, args, 'Постройка');
     },
+  },
+  {
+    name: 'demolish',
+    description: 'Разобрать постройку ТОЛЬКО по прямой просьбе игрока: по имени, координатам или ту, на которую он смотрит.',
+    parameters: { type: 'object', properties: { name: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' }, player: { type: 'string' } } },
+    async run(pal, args) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return demolish(pal, args); },
   },
   {
     name: 'build_shape',

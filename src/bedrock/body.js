@@ -160,7 +160,7 @@ export class BedrockBody extends EventEmitter {
     });
     c.on('spawn', () => this.emit('spawn'));
     c.on('text', (p) => this.onText(p));
-    c.on('move_player', (p) => this.onMove(p.runtime_id, p.position));
+    c.on('move_player', (p) => this.onMove(p.runtime_id, p.position, p));
     c.on('add_player', (p) => {
       // в старых версиях поле называется runtime_entity_id, в новых — runtime_id
       const rid = p.runtime_id ?? p.runtime_entity_id;
@@ -287,7 +287,7 @@ export class BedrockBody extends EventEmitter {
     if (this.skippedTexts <= 20) this.emit('netlog', `пропущено сообщение чата, тип ${p.type}: ${String(p.message).slice(0, 120)}`);
   }
 
-  onMove(runtimeId, pos) {
+  onMove(runtimeId, pos, pk) {
     if (String(runtimeId) === String(this.runtimeId)) {
       const f = feet(pos);
       if (f) this.entity = { position: f };
@@ -295,6 +295,8 @@ export class BedrockBody extends EventEmitter {
     }
     const name = this.byRuntime.get(runtimeId) ?? [...this.byRuntime].find(([k]) => String(k) === String(runtimeId))?.[1];
     if (name && this.players.has(name)) this.players.get(name).position = feet(pos) || this.players.get(name).position;
+    // куда смотрит игрок (градусы Bedrock): чтобы понять «вот эту статую»
+    if (name && this.players.has(name) && pk && Number.isFinite(pk.yaw)) { const pl = this.players.get(name); pl.yaw = pk.head_yaw ?? pk.yaw; pl.pitch = pk.pitch; }
   }
 
   // ----------------------------------------------------------- API, похожее на mineflayer

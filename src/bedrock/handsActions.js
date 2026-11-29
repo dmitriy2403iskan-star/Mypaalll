@@ -3,6 +3,7 @@ import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
 import { fmt } from '../building/executor.js';
 import { resolveBlock } from './blocks.js';
+import { protectedReason, zonesOf, isArtificial } from './protect.js';
 
 /** Имена предмета/блока в этой версии Bedrock: oak_door → wooden_door, oak_planks → planks (1.16), red_bed → bed… */
 export function bedrockNames(body, name) {
@@ -34,8 +35,9 @@ const AIR = /^(air|cave_air|void_air)$/;
 const ORES = ['coal', 'iron', 'gold', 'copper', 'diamond', 'emerald', 'lapis', 'redstone'];
 const FAMILIES = {
   dirt: ['dirt', 'grass_block', 'grass', 'grass_path', 'dirt_path', 'coarse_dirt', 'rooted_dirt', 'podzol', 'mycelium'],
-  cobblestone: ['cobblestone', 'stone'],
-  stone: ['stone', 'cobblestone'],
+  // булыжник добывают из природного камня (stone → cobblestone); блоки булыжника — это постройки
+  cobblestone: ['stone'],
+  stone: ['stone'],
   cobbled_deepslate: ['cobbled_deepslate', 'deepslate'],
   sand: ['sand'],
   gravel: ['gravel'],
@@ -65,7 +67,7 @@ export function blockMatcher(want) {
  * Ближайшие ОТКРЫТЫЕ блоки по имени (или его части) — как выбрал бы игрок: хотя бы одна грань касается воздуха/воды,
  * блок под ногами бота — в последнюю очередь (иначе бот «тычет в землю» под травой, а сервер не засчитывает).
  */
-export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly = true } = {}) {
+export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly = true, skip = null } = {}) {
   const p = body.movement.position;
   const cx = Math.floor(p.x); const cy = Math.floor(p.y); const cz = Math.floor(p.z);
   const found = [];
@@ -83,6 +85,7 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
           if (!b || !m.test(b.name)) continue;
           const ex = exposed(x, y, z);
           if (exposedOnly && !ex) continue;
+          if (skip && skip(x, y, z)) continue; // постройка — не трогаем
           found.push({ x, y, z, name: b.name, exposed: ex });
         }
       }
@@ -128,6 +131,8 @@ export async function tunnelTo(pal, target) {
       const b = body.blockAt(c.x, c.y, c.z);
       if (!b || AIR.test(b.name) || !b.solid) continue;
       if (c.x === target.x && c.y === target.y && c.z === target.z) return true;
+      const why = protectedReason(pal, c.x, c.y, c.z);
+      if (why) throw new ActionError(`На пути постройка (${why}) — копать через неё не буду.`);
       await equipBestTool(body, b.name);
       if (!(await body.dig(c))) throw new ActionError(`Не смог прокопать ${b.name} на пути`);
     }
@@ -282,14 +287,21 @@ export async function collectBlocks(pal, blockName, count) {
       throw new ActionError(`Чтобы добыть ${m.name}, нужна ${PICK_TIERS_RU[tier]} кирка или лучше — без неё ничего не выпадет. Сначала скрафти её (craft_item ${tier}_pickaxe).`);
     }
   }
+  if (isArtificial(blockMatcher(blockName).name)) {
+    throw new ActionError(`${blockMatcher(blockName).name} в природе не растёт — это блоки построек. Их крафтят (доски — из брёвен, стекло — из песка в печке), а постройки я ломаю только по прямой просьбе игрока (demolish).`);
+  }
   count = Math.min(Math.max(1, Math.round(count || 1)), 64);
   let mined = 0; let lastError = '';
   const before = { ...body.inventory.summary() };
+  // ресурсы — только из природы: постройки (дома, статуи, всё рядом с ними) не трогаем
+  const zones = zonesOf(pal);
+  let skipped = 0;
+  const skip = (x, y, z) => { if (protectedReason(pal, x, y, z, { zones })) { skipped++; return true; } return false; };
   for (let i = 0; i < count && !pal.interrupted; i++) {
-    let target = findBlocksNear(body, blockName, 24, 1)[0];
+    let target = findBlocksNear(body, blockName, 24, 1, { skip })[0];
     // открытого нет — ищем закрытый (руда в толще, земля под травой) и прокапываемся к нему
-    if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false })[0];
-    if (!target) { lastError = `рядом нет «${blockName}» (искал в радиусе 24 и вглубь)`; break; }
+    if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false, skip })[0];
+    if (!target) { lastError = `рядом нет природного «${blockName}» (искал в радиусе 24 и вглубь${skipped ? '; блоки построек не трогаю' : ''})`; break; }
     try {
       if (!target.exposed) await tunnelTo(pal, target);
       await approach(pal, target);

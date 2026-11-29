@@ -83,7 +83,26 @@ export class Memory {
     return row ? { name: row.name, ...JSON.parse(row.data) } : null;
   }
 
-  buildings() { return db.prepare('SELECT * FROM buildings WHERE pal_id = ? ORDER BY updated_at DESC').all(this.palId).map((r) => ({ name: r.name, ...JSON.parse(r.data) })); }
+  buildings() { return db.prepare("SELECT * FROM buildings WHERE pal_id = ? AND name NOT LIKE '#%' ORDER BY updated_at DESC").all(this.palId).map((r) => ({ name: r.name, ...JSON.parse(r.data) })); }
+
+  // ---------- охраняемые зоны: всё, что построено (бот при добыче их не трогает) ----------
+  zones() {
+    const row = db.prepare("SELECT data FROM buildings WHERE pal_id = ? AND name = '#zones'").get(this.palId);
+    try { return row ? JSON.parse(row.data).list || [] : []; } catch { return []; }
+  }
+
+  saveZones(list) {
+    db.prepare(`INSERT INTO buildings (pal_id, name, data) VALUES (?, '#zones', ?)
+      ON CONFLICT(pal_id, name) DO UPDATE SET data=excluded.data, updated_at=datetime('now')`).run(this.palId, JSON.stringify({ list: list.slice(-200) }));
+  }
+
+  /** Запомнить постройку как охраняемую: имя, границы {x1,y1,z1,x2,y2,z2}, из чего построена. */
+  addZone(name, box, materials = []) {
+    const n = String(name || 'постройка').toLowerCase();
+    this.saveZones([...this.zones().filter((z) => z.name !== n), { name: n, ...box, materials: [...new Set(materials)].slice(0, 40) }]);
+  }
+
+  removeZone(name) { this.saveZones(this.zones().filter((z) => z.name !== String(name).toLowerCase())); }
   removeBuilding(name) { db.prepare('DELETE FROM buildings WHERE pal_id = ? AND name = ?').run(this.palId, name.toLowerCase()); }
 
   /**

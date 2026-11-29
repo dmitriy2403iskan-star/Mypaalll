@@ -259,3 +259,26 @@ test('Постройки из фигур: валун, статуя, вырез �
   assert.equal(box.ops.length, 75 - 10, 'air вырезает');
   assert.throws(() => shapes({ parts: [{ shape: 'blob' }] }), /Неизвестная фигура/);
 });
+
+test('Охрана построек: дом не ресурс, камень у дерева — можно', async () => {
+  const { protectedReason, isArtificial, planBox, overlapZone } = await import('../src/bedrock/protect.js');
+  const { findBlocksNear, blockMatcher } = await import('../src/bedrock/handsActions.js');
+  const world = new Map();
+  const put = (x, y, z, name) => world.set(`${x},${y},${z}`, name);
+  for (let x = -20; x <= 20; x++) for (let z = -20; z <= 20; z++) { put(x, 63, z, 'stone'); put(x, 64, z, 'grass_block'); }
+  for (let y = 65; y <= 67; y++) { put(5, y, 5, 'cobblestone'); put(6, y, 5, 'oak_log'); put(7, y, 5, 'oak_planks'); } // стена дома
+  for (let y = 65; y <= 68; y++) put(-8, y, -8, 'oak_log'); put(-8, 69, -8, 'oak_leaves'); // дерево
+  const blockAt = (x, y, z) => { const n = world.get(`${x},${y},${z}`) || 'air'; return { name: n, solid: n !== 'air' }; };
+  const pal = { bot: { blockAt, movement: { position: { x: 0.5, y: 65, z: 0.5 } } }, memory: { zones: () => [], buildings: () => [] } };
+  assert.ok(isArtificial('cobblestone') && isArtificial('oak_planks') && !isArtificial('stone') && !isArtificial('oak_log'));
+  assert.ok(protectedReason(pal, 6, 66, 5), 'бревно в стене дома — постройка');
+  assert.equal(protectedReason(pal, -8, 66, -8), null, 'бревно дерева — ресурс');
+  assert.ok(!blockMatcher('cobblestone').test('cobblestone') && blockMatcher('cobblestone').test('stone'), 'булыжник — из камня');
+  const skip = (x, y, z) => Boolean(protectedReason(pal, x, y, z));
+  const logs = findBlocksNear(pal.bot, 'log', 24, 10, { skip });
+  assert.ok(logs.length && logs.every((b) => b.x === -8), 'брёвна только с дерева');
+  const zonePal = { ...pal, memory: { zones: () => [{ name: 'статуя', x1: 0, y1: 64, z1: 0, x2: 4, y2: 90, z2: 4 }], buildings: () => [] } };
+  assert.match(protectedReason(zonePal, 2, 70, 2), /статуя/);
+  const pb = planBox({ ops: [{ x: 0, y: 0, z: 0, block: 'stone' }, { x: 3, y: 5, z: 3, block: 'gold_block' }] }, { x: 1, y: 64, z: 1 });
+  assert.equal(overlapZone(zonePal, pb.box)?.name, 'статуя', 'поверх постройки не строим');
+});
