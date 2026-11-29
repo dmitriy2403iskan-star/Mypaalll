@@ -131,7 +131,10 @@ async function equipBestTool(body, blockName) {
   if (!kind) return null;
   for (const tier of ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden']) {
     const name = `${tier}${kind.startsWith('_') ? kind : `_${kind}`}`;
-    if (body.inventory.count(name)) { await holdItem(body, name); return name; }
+    if (body.inventory.count(name)) {
+      if (!(await holdItem(body, name))) body.emit('flayerError', new Error(`не смог взять в руку ${name} (не переложился в хотбар)`));
+      return name;
+    }
   }
   return null;
 }

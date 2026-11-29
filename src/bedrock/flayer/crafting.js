@@ -472,6 +472,23 @@ export class Crafting {
 
   async moveToHotbar(from, to) {
     const inv = this.body.inventory;
+    // хотбар полон: как игрок — сначала убрать предмет из выбранной ячейки в свободное место рюкзака,
+    // затем положить нужный на освободившееся место (обмен swap новые версии не принимают)
+    if (to < 0) {
+      const sel = inv.selected;
+      let free = -1;
+      for (let i = 9; i < 36; i++) if (!inv.slots[i]?.network_id) { free = i; break; }
+      if (free >= 0 && inv.slots[sel]?.network_id) {
+        const style = this.goodStyle || 'split';
+        const it = inv.slots[sel];
+        const r1 = await this.send([this.action('place', { count: it.count, source: this.slotInfo(this.invSlotType(sel, style), sel, it.stack_id ?? 0), destination: this.slotInfo(this.invSlotType(free, style), free, 0) })]);
+        if (r1.status === 'ok') {
+          inv.slots[free] = it; inv.slots[sel] = null;
+          this.applyResponse(r1);
+          to = sel;
+        }
+      }
+    }
     const styles = this.goodStyle ? [this.goodStyle] : ['split', 'combined'];
     for (const style of styles) {
       const item = inv.slots[from];
