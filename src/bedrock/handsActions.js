@@ -452,8 +452,12 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
     }
     for (const [item] of Object.entries(extra)) delete missing[item]; // мебель не обязательна
   }
+  if (dryRun) pal.lastBuildNeeds = { title, summary: plan.summary, missing: { ...missing }, bill }; // для gather_materials
   if (dryRun) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Нужно: ${fmt(bill)}. ${Object.keys(missing).length ? `Не хватает: ${fmt(missing)} — добудь или скрафти.` : 'Всего хватает.'} Строю руками.`;
-  if (Object.keys(missing).length) throw new ActionError(`Не хватает материалов: ${fmt(missing)}. Нужно всего: ${fmt(bill)}.`);
+  if (Object.keys(missing).length) {
+    pal.lastBuildNeeds = { title, summary: plan.summary, missing: { ...missing }, bill };
+    throw new ActionError(`Не хватает материалов: ${fmt(missing)}. Нужно всего: ${fmt(bill)}. Вызови gather_materials — добуду всё сам.`);
+  }
   let dug = 0; let placed = 0; const failed = [];
   pal._planCells = new Set(abs.filter((o) => o.block).map((o) => `${o.x},${o.y},${o.z}`)); // леса не ставить в постройку
   try {

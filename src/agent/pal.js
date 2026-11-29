@@ -398,7 +398,12 @@ export class Pal extends EventEmitter {
     if (spoken.length) this.memory.addMessage(this.profile.name, spoken.join(' '));
 
     // Автономность: если есть незавершённый план, а лимит шагов кончился — продолжаем сами
-    if (!finishedNaturally && !this.interrupted && this.tasks.current() && this.autoContinue < MAX_AUTO_CONTINUE) {
+    // …и если нейросеть остановилась посреди плана (отчиталась об этапе), а шаги ещё есть и вопроса к игроку нет — тоже дальше
+    const plan = this.tasks.current();
+    const unfinished = plan && plan.steps.some((st) => st.status !== 'COMPLETED' && st.status !== 'FAILED');
+    const askedPlayer = /\?\s*$/.test(spoken.at(-1) || '');
+    const keepGoing = !finishedNaturally || (unfinished && actionLog.length && !askedPlayer);
+    if (keepGoing && !this.interrupted && plan && this.autoContinue < MAX_AUTO_CONTINUE) {
       this.autoContinue++;
       this.queue.push({ from: 'система', text: 'Продолжай выполнение текущего плана с первого невыполненного шага.' });
     }

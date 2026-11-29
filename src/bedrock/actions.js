@@ -9,6 +9,7 @@ import { isHostileType as isHostileT } from './flayer/entities.js';
 import { getCreative, findBlocksNear as findNear } from './handsActions.js';
 import { roomsPlan, roomBoxes, describeBuilding, findRoom, roomDemolition, itemName, floorTitle } from '../building/rooms.js';
 import { harvestCrops } from './handsActions.js';
+import { gatherMaterials } from './gather.js';
 import { protectedReason, planBox, overlapZone, zonesOf, zoneAt, isArtificial } from './protect.js';
 import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight } from './handsActions.js';
 
@@ -726,6 +727,19 @@ export default [
       const res = await build(pal, plan, args, `«${args.name || 'Постройка'}»`);
       if (!args.dry_run && args.name) pal.memory.add('episodic', `Построил «${args.name}» (${plan.summary})`, 3);
       return res;
+    },
+  },
+  {
+    name: 'gather_materials',
+    description: 'Добыть всё нужное одним действием: сырьё, крафт и плавка по цепочке (брёвна→доски, песок→стекло). Без items — для последней постройки после dry_run.',
+    parameters: { type: 'object', properties: { items: { type: 'array', items: { type: 'string' }, description: '"oak_planks=40"' } } },
+    async run(pal, { items }) {
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
+      let wanted = {};
+      if (Array.isArray(items) && items.length) for (const e of items) { const [k, v] = String(e).split(/\s*[=:×x*]\s*/); if (k) wanted[k.trim().replace(/^minecraft:/, '')] = Math.max(1, Math.round(Number(v) || 1)); }
+      else if (pal.lastBuildNeeds?.missing) wanted = pal.lastBuildNeeds.missing;
+      else throw new ActionError('Не знаю, что добывать: сначала вызови постройку с dry_run=true или передай items.');
+      return gatherMaterials(pal, wanted);
     },
   },
   {

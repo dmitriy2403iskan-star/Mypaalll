@@ -32,7 +32,7 @@ export default [
   },
   {
     name: 'plan_crafting',
-    description: 'Рассчитать всю цепочку для предмета с учётом инвентаря: что добыть (и каким инструментом), какие промежуточные крафты и плавки сделать по порядку. Используй перед сложным крафтом и для create_plan.',
+    description: 'Цепочка получения предмета с учётом инвентаря: что добыть, что скрафтить и переплавить по порядку.',
     parameters: {
       type: 'object',
       properties: { item: { type: 'string' }, count: { type: 'number' } },
@@ -68,12 +68,12 @@ export default [
   },
   {
     name: 'create_plan',
-    description: 'Создать план для сложной многошаговой задачи (построить дом, сделать железную кирку...). Шаги — короткие конкретные действия. Используй ДО выполнения сложных задач, затем отмечай шаги через update_plan_step.',
+    description: 'План задачи из нескольких дел/этапов: шаги по порядку, короткие и конкретные.',
     parameters: {
       type: 'object',
       properties: {
         goal: { type: 'string' },
-        steps: { type: 'array', items: { type: 'string' }, description: 'Список шагов по порядку' },
+        steps: { type: 'array', items: { type: 'string' } },
       },
       required: ['goal', 'steps'],
     },
@@ -85,11 +85,11 @@ export default [
   },
   {
     name: 'update_plan_step',
-    description: 'Отметить шаг текущего плана выполненным/проваленным. Обязательно проверь результат действия перед COMPLETED.',
+    description: 'Отметить шаг плана (COMPLETED — только после успеха действия).',
     parameters: {
       type: 'object',
       properties: {
-        step: { type: 'number', description: 'Номер шага (с 0)' },
+        step: { type: 'number', description: 'с 0' },
         status: { type: 'string', enum: ['COMPLETED', 'FAILED', 'RUNNING', 'PENDING'] },
         note: { type: 'string' },
       },
@@ -116,7 +116,7 @@ export default [
   },
   {
     name: 'remember',
-    description: 'Сохранить важный факт в долговременную память (предпочтения игрока, договорённости, важные события).',
+    description: 'Запомнить важный факт надолго.',
     parameters: {
       type: 'object',
       properties: {
