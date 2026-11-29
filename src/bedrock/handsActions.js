@@ -89,7 +89,9 @@ export async function tunnelTo(pal, target) {
   // цель открыта с какой-то стороны — иначе выпавшее окажется в закрытой полости и его не подобрать
   const exposed = () => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([a, b, c]) => open(target.x + a, target.y + b, target.z + c));
   for (let step = 0; step < 64 && !pal.interrupted; step++) {
-    if (body.hands.inReach(target, 4.5) && exposed()) return true;
+    // вплотную (≤2 блока): иначе выпавшее упадёт в нишу, к которой не подойти
+    const near = () => { const q = body.movement.position; return Math.hypot(target.x + 0.5 - q.x, target.y - q.y, target.z + 0.5 - q.z) <= 2.3; };
+    if (exposed() && near()) return true;
     const p = body.movement.position;
     const fx = Math.floor(p.x); const fy = Math.floor(p.y); const fz = Math.floor(p.z);
     const dx = target.x - fx; const dy = target.y - fy; const dz = target.z - fz;
@@ -114,6 +116,7 @@ export async function tunnelTo(pal, target) {
   }
   return body.hands.inReach(target, 4.5) && exposed();
 }
+
 
 /** Какой инструмент нужен блоку: по материалу из данных игры и по имени (руда, камень, земля, брёвна…). */
 function toolKind(body, blockName) {
@@ -208,7 +211,8 @@ export async function pickupDrops(pal, near, want) {
     const drop = drops[0];
     if (!drop && i > 0) break;
     const to = drop ? drop.position : { x: near.x + 0.5, y: near.y, z: near.z + 0.5 };
-    await body.goto({ x: to.x, y: to.y, z: to.z }, 0.3, 5000).catch(() => {});
+    // подбор срабатывает в ~1 блоке: подходим на это расстояние (точно в клетку предмета часто не пройти — ниша, яма)
+    await body.goto({ x: to.x, y: to.y, z: to.z }, 1.0, 5000).catch(() => {});
     await sleep(600);
   }
   await body.inventory.resync().catch(() => {}); // подобранное сервер в слотах не присылает — сверяемся
