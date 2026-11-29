@@ -2,6 +2,23 @@
 import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
 import { fmt } from '../building/executor.js';
+import { resolveBlock } from './blocks.js';
+
+/** Имена предмета/блока в этой версии Bedrock: oak_door → wooden_door, oak_planks → planks (1.16), red_bed → bed… */
+export function bedrockNames(body, name) {
+  const n = String(name).replace(/^minecraft:/, '');
+  const out = [n];
+  try { const id = resolveBlock(n, body.version)?.id; if (id && !out.includes(id)) out.push(id); } catch { /* */ }
+  if (/_bed$/.test(n)) out.push('bed');
+  if (/_door$/.test(n) && n.startsWith('oak_')) out.push('wooden_door');
+  return out;
+}
+/** Какое имя предмета реально есть (в инвентаре или в меню креатива). */
+export function itemFor(body, name) {
+  const names = bedrockNames(body, name);
+  return names.find((x) => body.inventory.count(x)) || names.find((x) => body.crafting?.creative?.has(x)) || names[names.length > 1 ? 1 : 0];
+}
+const sameBlock = (body, cur, want) => Boolean(cur) && bedrockNames(body, want).includes(cur);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const handsReady = (pal) => Boolean(pal.bot?.hands && pal.bot?.nativeReady);
@@ -221,7 +238,7 @@ export async function pickupDrops(pal, near, want) {
 export async function placeOne(pal, item, pos) {
   needPermission(pal, 'build');
   await approach(pal, pos, 4);
-  const ok = await pal.bot.placeBlock(pos, item, pos.attach);
+  const ok = await pal.bot.placeBlock(pos, itemFor(pal.bot, item), pos.attach);
   if (!ok) throw new ActionError('Сервер не подтвердил установку');
   return `Поставил ${item}.`;
 }
@@ -264,16 +281,17 @@ export function orderLikePlayer(ops, start) {
 export async function buildByHands(pal, plan, origin, title, { dryRun = false } = {}) {
   const body = pal.bot;
   const abs = plan.ops.map((op) => ({ ...op, x: origin.x + op.x, y: origin.y + op.y, z: origin.z + op.z }));
-  const todo = abs.filter((op) => { const b = body.blockAt(op.x, op.y, op.z); return op.dig ? b && !AIR.test(b.name) : !b || b.name !== op.block; });
+  const todo = abs.filter((op) => { const b = body.blockAt(op.x, op.y, op.z); return op.dig ? b && !AIR.test(b.name) : !b || !sameBlock(body, b.name, op.block); });
   const bill = billOfMaterials(todo.filter((o) => o.block));
   const missing = {};
-  for (const [item, n] of Object.entries(bill)) { const have = body.inventory.count(item); if (have < n) missing[item] = n - have; }
+  const haveOf = (item) => Math.max(...bedrockNames(body, item).map((x) => body.inventory.count(x)));
+  for (const [item, n] of Object.entries(bill)) { const have = haveOf(item); if (have < n) missing[item] = n - have; }
   // креатив без команд: недостающие блоки берём из меню креатива
   if (!dryRun && body.gameMode === 'creative' && body.crafting?.creative?.size) {
     // и мебель/свет (optional) — в креативе тоже берём
     const extra = {};
     for (const o of todo) if (o.block && o.optional) extra[o.block] = (extra[o.block] || 0) + 1;
-    for (const [item, n] of Object.entries(extra)) { const need = n - body.inventory.count(item); if (need > 0) missing[item] = (missing[item] || 0) + need; }
+    for (const [item, n] of Object.entries(extra)) { const need = n - haveOf(item); if (need > 0) missing[item] = (missing[item] || 0) + need; }
     for (const [item, n] of Object.entries(missing)) {
       try { await getCreative(pal, item, Math.min(n, 64 * 4)); delete missing[item]; } catch { /* останется в «не хватает» */ }
     }
@@ -292,8 +310,8 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
     for (const op of places) {
       if (pal.interrupted) break;
       const cur = body.blockAt(op.x, op.y, op.z);
-      if (cur?.name === op.block) continue;
-      if (op.optional && !body.inventory.count(op.block) && body.gameMode !== 'creative') continue;
+      if (cur && sameBlock(body, cur.name, op.block)) continue;
+      if (op.optional && !haveOf(op.block) && body.gameMode !== 'creative') continue;
       // на месте другой блок (трава под полом, земля в стене) — сначала сломать, как игрок
       if (cur && !AIR.test(cur.name) && !/water|lava/.test(cur.name) && op.replace !== false) {
         try { await breakOne(pal, op); } catch { /* не вышло — попробуем поставить как есть */ }
@@ -423,8 +441,9 @@ async function equipWeapon(body) {
 /** Креатив: взять предметы из меню креатива (без команд). Возвращает, сколько взято. */
 export async function getCreative(pal, item, count = 1) {
   const body = pal.bot; const cr = body.crafting;
-  const name = String(item).replace(/^minecraft:/, '');
+  const name0 = String(item).replace(/^minecraft:/, '');
   if (body.gameMode !== 'creative') throw new ActionError('Брать из меню креатива можно только в креативе.');
+  const name = bedrockNames(body, name0).find((x) => cr.creative.has(x)) || name0;
   if (!cr.creative.size) throw new ActionError('Мир не прислал меню креатива.');
   if (!cr.creative.has(name)) {
     const like = [...cr.creative.keys()].filter((n) => n.includes(name) || name.includes(n)).slice(0, 8);
