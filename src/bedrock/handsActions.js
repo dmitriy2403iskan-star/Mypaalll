@@ -221,7 +221,7 @@ export async function pickupDrops(pal, near, want) {
 export async function placeOne(pal, item, pos) {
   needPermission(pal, 'build');
   await approach(pal, pos, 4);
-  const ok = await pal.bot.placeBlock(pos, item);
+  const ok = await pal.bot.placeBlock(pos, item, pos.attach);
   if (!ok) throw new ActionError('Сервер не подтвердил установку');
   return `Поставил ${item}.`;
 }
@@ -237,6 +237,29 @@ export async function breakOne(pal, pos) {
   return `Сломал ${b.name}.`;
 }
 
+/** Порядок установки как у игрока: по слоям, внутри слоя — жадный обход от текущей точки; навесное (факелы, двери) — в конце слоя. */
+export function orderLikePlayer(ops, start) {
+  const out = [];
+  const layers = new Map();
+  for (const op of ops) { const k = op.y; if (!layers.has(k)) layers.set(k, []); layers.get(k).push(op); }
+  let cur = { x: start.x, z: start.z };
+  for (const y of [...layers.keys()].sort((a, b) => a - b)) {
+    const rest = layers.get(y);
+    const solid = rest.filter((o) => !o.attach || (o.attach[1] === -1 && !/torch|door|bed|carpet/.test(o.block)));
+    const hang = rest.filter((o) => !solid.includes(o));
+    for (const group of [solid, hang]) {
+      const left = [...group];
+      while (left.length) {
+        let bi = 0; let bd = Infinity;
+        for (let i = 0; i < left.length; i++) { const d = Math.hypot(left[i].x - cur.x, left[i].z - cur.z); if (d < bd) { bd = d; bi = i; } }
+        const op = left.splice(bi, 1)[0];
+        out.push(op); cur = op;
+      }
+    }
+  }
+  return out;
+}
+
 /** Стройка руками по чертежу (выживание): копаем, затем ставим снизу вверх. */
 export async function buildByHands(pal, plan, origin, title, { dryRun = false } = {}) {
   const body = pal.bot;
@@ -246,10 +269,15 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
   const missing = {};
   for (const [item, n] of Object.entries(bill)) { const have = body.inventory.count(item); if (have < n) missing[item] = n - have; }
   // креатив без команд: недостающие блоки берём из меню креатива
-  if (!dryRun && body.gameMode === 'creative' && Object.keys(missing).length && body.crafting?.creative?.size) {
+  if (!dryRun && body.gameMode === 'creative' && body.crafting?.creative?.size) {
+    // и мебель/свет (optional) — в креативе тоже берём
+    const extra = {};
+    for (const o of todo) if (o.block && o.optional) extra[o.block] = (extra[o.block] || 0) + 1;
+    for (const [item, n] of Object.entries(extra)) { const need = n - body.inventory.count(item); if (need > 0) missing[item] = (missing[item] || 0) + need; }
     for (const [item, n] of Object.entries(missing)) {
-      try { await getCreative(pal, item, n); delete missing[item]; } catch { /* останется в «не хватает» */ }
+      try { await getCreative(pal, item, Math.min(n, 64 * 4)); delete missing[item]; } catch { /* останется в «не хватает» */ }
     }
+    for (const [item] of Object.entries(extra)) delete missing[item]; // мебель не обязательна
   }
   if (dryRun) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Нужно: ${fmt(bill)}. ${Object.keys(missing).length ? `Не хватает: ${fmt(missing)} — добудь или скрафти.` : 'Всего хватает.'} Строю руками.`;
   if (Object.keys(missing).length) throw new ActionError(`Не хватает материалов: ${fmt(missing)}. Нужно всего: ${fmt(bill)}.`);
@@ -258,13 +286,18 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
     if (pal.interrupted) break;
     try { await breakOne(pal, op); dug++; } catch (e) { failed.push(`копать ${op.x} ${op.y} ${op.z}: ${e.message}`); }
   }
-  const places = todo.filter((o) => o.block).sort((a, b) => a.y - b.y || Boolean(a.attach) - Boolean(b.attach));
+  // как игрок: снизу вверх, слой за слоем; внутри слоя — к ближайшему следующему блоку (обход по кругу, без метаний)
+  const places = orderLikePlayer(todo.filter((o) => o.block), body.movement.position);
   for (let pass = 0; pass < 2 && !pal.interrupted; pass++) {
     for (const op of places) {
       if (pal.interrupted) break;
       const cur = body.blockAt(op.x, op.y, op.z);
       if (cur?.name === op.block) continue;
-      if (op.optional && !body.inventory.count(op.block)) continue;
+      if (op.optional && !body.inventory.count(op.block) && body.gameMode !== 'creative') continue;
+      // на месте другой блок (трава под полом, земля в стене) — сначала сломать, как игрок
+      if (cur && !AIR.test(cur.name) && !/water|lava/.test(cur.name) && op.replace !== false) {
+        try { await breakOne(pal, op); } catch { /* не вышло — попробуем поставить как есть */ }
+      }
       try { await placeOne(pal, op.block, op); placed++; } catch (e) { if (pass === 1) failed.push(`${op.block} ${op.x} ${op.y} ${op.z}: ${e.message}`); }
     }
   }

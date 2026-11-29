@@ -5,7 +5,8 @@ import { house, simple, custom, billOfMaterials } from '../building/blueprints.j
 import { fmt } from '../building/executor.js';
 import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
-import { getCreative } from './handsActions.js';
+import { getCreative, findBlocksNear as findNear } from './handsActions.js';
+import { roomsPlan, roomBoxes, describeBuilding, findRoom, roomDemolition, itemName, floorTitle } from '../building/rooms.js';
 import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight } from './handsActions.js';
 
 // Bedrock: ladder facing_direction 2=north 3=south 4=west 5=east (куда «смотрит» лестница)
@@ -77,9 +78,9 @@ async function build(pal, plan, args, title) {
   if (pal.gameMode !== 'creative' && handsReady(pal) && args.use_commands !== true) {
     return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
   }
-  // креатив без читов или без прав оператора: команды не сработают (а ответа может не быть) — сразу руками из креатива
+  // как игрок: руками, блок за блоком (в креативе блоки — из меню креатива). Командами — только если попросили «быстро»
   const canCommand = pal.bot.commandsEnabled !== false && (!pal.bot.permissions || pal.bot.permissions.level === 'operator');
-  if (!canCommand && handsReady(pal) && args.use_commands !== true) return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
+  if (handsReady(pal) && !(args.use_commands === true && canCommand)) return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
   const cmds = opsToCommands(origin, plan.ops, pal.bot.version);
   const bill = billOfMaterials(plan.ops);
   if (args.dry_run) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Блоков: ${fmt(bill)}. Команд: ${cmds.length}. (Bedrock: строю командами, материалы не тратятся.)`;
@@ -131,6 +132,44 @@ function notReady(pal) {
   const why = pal.bot?.bodyProblem?.();
   return `Тело не готово: ${why || 'мир ещё загружается — подожди пару секунд'}.`;
 }
+
+// ---------------------------------------------------------------- дом из комнат: проект, память, правки словами
+/** Номер этажа «как говорит игрок» (1 — первый, 2 — второй, 0/-1 — подвал) → номер в плане (0, 1, -1). */
+const planFloor = (f) => (f === undefined || f === null || f === '' ? undefined : Number(f) > 0 ? Number(f) - 1 : -1);
+
+function pickBuilding(pal, name) {
+  if (name) { const b = pal.memory.getBuilding(name); if (b) return b; }
+  const all = pal.memory.buildings();
+  if (!all.length) throw new ActionError('Я не помню построенных домов. Построй дом через build_rooms, тогда я буду знать, где что.');
+  if (name) { const b = all.find((x) => x.name.includes(String(name).toLowerCase())); if (b) return b; }
+  const me = pal.bot.movement?.position || pal.bot.entity?.position;
+  return me ? all.sort((a, c) => Math.hypot(a.origin.x - me.x, a.origin.z - me.z) - Math.hypot(c.origin.x - me.x, c.origin.z - me.z))[0] : all[0];
+}
+
+/** Клетки, где искать: комната/этаж/весь дом. */
+function scopeRooms(b, room, floor) {
+  const f = planFloor(floor);
+  if (room) { const r = findRoom(b, room, f); if (!r) throw new ActionError(`В доме «${b.name}» нет комнаты «${room}»${f !== undefined ? ` на этаже ${floor}` : ''}. Комнаты: ${b.rooms.map((x) => `${x.name} (${floorTitle(x.floor)})`).join(', ')}`); return [r]; }
+  const list = f === undefined ? b.rooms : b.rooms.filter((r) => r.floor === f);
+  if (!list.length) throw new ActionError(`В доме «${b.name}» нет этажа ${floor}.`);
+  return list;
+}
+
+function findInRooms(body, rooms, item) {
+  const want = itemName(item);
+  const found = [];
+  for (const r of rooms) {
+    const { x1, x2, z1, z2, y1, y2 } = r.box;
+    for (let x = x1; x <= x2; x++) for (let z = z1; z <= z2; z++) for (let y = y1 + 1; y < y2; y++) {
+      const n = body.blockAt(x, y, z)?.name;
+      if (n && (n === want || n.includes(want) || (want.endsWith('bed') && n.endsWith('bed')))) found.push({ x, y, z, name: n, room: r.name, floor: r.floor });
+    }
+  }
+  const me = body.movement.position;
+  return found.sort((a, c) => Math.hypot(a.x - me.x, a.y - me.y, a.z - me.z) - Math.hypot(c.x - me.x, c.y - me.y, c.z - me.z));
+}
+
+const ROOM_ITEM = { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] };
 
 export default [
   {
@@ -394,6 +433,113 @@ export default [
     description: 'Подобрать лежащие на земле предметы вокруг.',
     parameters: { type: 'object', properties: { radius: { type: 'number' } } },
     async run(pal, { radius = 16 }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return pickupItems(pal, Math.min(32, radius)); },
+  },
+  {
+    name: 'build_rooms',
+    description: 'Спроектировать и построить дом САМОМУ из комнат (как игрок): ты решаешь, какие комнаты, их размеры, этажи и что в каждой стоит. '
+      + 'rooms: [{name, floor (1 — первый, 2 — второй, 0 — подвал), width, length (внешние, со стенами, ≥3), x, z (необязательно: иначе комнаты этажа ставятся в ряд и делят стену), furniture: ["верстак", "кровать", {item:"chest", count:3}, "книжная полка", "ковёр", …]}]. '
+      + 'Между соседними комнатами будут проходы, лестница между этажами, окна, свет, входная дверь. Дом запоминается — потом можно осмотреть и менять. '
+      + 'add=true и name существующего дома — ПРИСТРОИТЬ комнаты к нему (координаты x,z — относительно угла дома из describe_building).',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Название дома, например «дом», «база»' },
+        rooms: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, floor: { type: 'number' }, width: { type: 'number' }, length: { type: 'number' }, x: { type: 'number' }, z: { type: 'number' }, furniture: { type: 'array', items: {} } }, required: ['name'] } },
+        add: { type: 'boolean', description: 'Пристроить к существующему дому' },
+        wall_material: { type: 'string' }, floor_material: { type: 'string' }, roof_material: { type: 'string' }, window_material: { type: 'string' }, basement_material: { type: 'string' },
+        floor_height: { type: 'number' }, windows: { type: 'boolean' }, entrance: { type: 'string', description: 'Комната со входной дверью' },
+        ...BUILD_POS, use_commands: { type: 'boolean', description: 'Быстро командами (если есть читы и опка)' },
+      },
+      required: ['rooms'],
+    },
+    async run(pal, args) {
+      const name = String(args.name || 'дом').toLowerCase();
+      const old = args.add ? pal.memory.getBuilding(name) : null;
+      if (args.add && !old) throw new ActionError(`Не помню дом «${name}», к которому пристраивать. Мои дома: ${pal.memory.buildings().map((b) => b.name).join(', ') || 'нет'}`);
+      const origin = old ? old.origin : originFor(pal, args);
+      const fh = old?.floorHeight ?? args.floor_height;
+      const rel = (r) => ({ name: r.name, floor: r.floor, x: r.box.x1 - origin.x, z: r.box.z1 - origin.z, width: r.box.x2 - r.box.x1 + 1, length: r.box.z2 - r.box.z1 + 1 });
+      // этажи от игрока (1,2,0) → номера плана (0,1,-1)
+      const rooms = (args.rooms || []).map((r) => ({ ...r, floor: planFloor(r.floor ?? 1) ?? 0 }));
+      const plan = roomsPlan({ ...(old?.materials ? { wall_material: old.materials.wall, floor_material: old.materials.floor, roof_material: old.materials.roof, window_material: old.materials.window, basement_material: old.materials.basement } : {}), ...args, floor_height: fh, name, rooms }, old ? old.rooms.map(rel) : []);
+      const result = await build(pal, plan, { ...args, x: origin.x, y: origin.y, z: origin.z }, old ? `Пристройка к «${name}»` : `«${name}»`);
+      if (!args.dry_run) {
+        const boxes = roomBoxes(plan.rooms, origin, plan.floorHeight);
+        pal.memory.saveBuilding(name, { origin, floorHeight: plan.floorHeight, materials: plan.materials, rooms: [...(old?.rooms || []).filter((r) => !boxes.some((b) => b.name === r.name && b.floor === r.floor)), ...boxes] });
+        pal.memory.saveLocation(name, { x: origin.x + 1, y: origin.y + 1, z: origin.z + 1 }, pal.bot.dimension);
+      }
+      return `${result}\nПлан: ${plan.summary}`;
+    },
+  },
+  {
+    name: 'describe_building',
+    description: 'Осмотреть построенный дом: этажи, комнаты с координатами и что РЕАЛЬНО стоит в каждой (сканирую блоки), план каждого этажа сверху. Вызывай перед правками дома.',
+    parameters: { type: 'object', properties: { name: { type: 'string' } } },
+    async run(pal, { name }) {
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
+      const b = pickBuilding(pal, name);
+      return describeBuilding(b, (x, y, z) => pal.bot.blockAt(x, y, z));
+    },
+  },
+  {
+    name: 'remove_in_building',
+    description: 'Убрать предметы в доме: «убери верстак на 2 этаже», «убери все сундуки из кухни». Сам дойдёт до нужного этажа/комнаты и сломает. floor — как говорит игрок (1, 2, 0 — подвал). Без count — убирает все найденные в указанном месте.',
+    parameters: { type: 'object', properties: { item: { type: 'string' }, building: { type: 'string' }, room: { type: 'string' }, floor: { type: 'number' }, count: { type: 'number' } }, required: ['item'] },
+    async run(pal, { item, building, room, floor, count }) {
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
+      const b = pickBuilding(pal, building);
+      const list = findInRooms(pal.bot, scopeRooms(b, room, floor), item);
+      if (!list.length) throw new ActionError(`Не нашёл «${item}»${room ? ` в «${room}»` : ''}${floor !== undefined ? ` на этаже ${floor}` : ''}. Осмотри дом (describe_building).`);
+      let done = 0; const errs = [];
+      for (const it of list.slice(0, count ?? list.length)) {
+        if (pal.interrupted) break;
+        try { await breakOne(pal, it); done++; } catch (e) { errs.push(e.message); }
+      }
+      return `Убрал ${done} × ${list[0].name} (${[...new Set(list.slice(0, done || 1).map((x) => `${x.room}, ${floorTitle(x.floor)}`))].join('; ')}).${errs.length ? ` Не вышло: ${errs[0]}` : ''}`;
+    },
+  },
+  {
+    name: 'place_in_building',
+    description: 'Поставить предмет в комнату дома у стены: «поставь сундук в спальню», «добавь 2 печи на кухню». В креативе предмет берётся из меню креатива.',
+    parameters: { type: 'object', properties: { ...ROOM_ITEM.properties, room: { type: 'string' }, building: { type: 'string' }, floor: { type: 'number' } }, required: ['item', 'room'] },
+    async run(pal, { item, count = 1, room, building, floor }) {
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
+      const body = pal.bot; const b = pickBuilding(pal, building);
+      const r = scopeRooms(b, room, floor)[0];
+      const want = itemName(item);
+      if (!body.inventory.count(want) && body.gameMode === 'creative') await getCreative(pal, want, count);
+      if (!body.inventory.count(want)) throw new ActionError(`Нет ${want} в инвентаре — добудь или скрафти.`);
+      const { x1, x2, z1, z2, y1 } = r.box; const y = y1 + 1;
+      const air = (x, yy, z) => { const n = body.blockAt(x, yy, z)?.name; return !n || /^(air|cave_air|void_air)$/.test(n); };
+      const spots = [];
+      for (let x = x1 + 1; x < x2; x++) for (let z = z1 + 1; z < z2; z++) {
+        const byWall = x === x1 + 1 || x === x2 - 1 || z === z1 + 1 || z === z2 - 1;
+        if (byWall && air(x, y, z) && air(x, y + 1, z)) spots.push({ x, y, z, attach: [0, -1, 0] });
+      }
+      // не загораживать проходы: клетки у проёмов/дверей пропускаем
+      const free = spots.filter((p) => ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => { const n = body.blockAt(p.x + dx, y, p.z + dz)?.name || ''; return /door/.test(n) || ((p.x + dx === x1 || p.x + dx === x2 || p.z + dz === z1 || p.z + dz === z2) && air(p.x + dx, y, p.z + dz)); }));
+      let done = 0;
+      for (const p of free) { if (done >= count || pal.interrupted) break; try { await placeOne(pal, want, p); done++; } catch { /* следующая клетка */ } }
+      if (!done) throw new ActionError(`Не нашёл свободного места у стены в «${r.name}».`);
+      return `Поставил ${done} × ${want} в «${r.name}» (${floorTitle(r.floor)}).`;
+    },
+  },
+  {
+    name: 'remove_room',
+    description: 'Снести комнату дома целиком («мне эта комната не нужна»): стены, пол, потолок и всё внутри. Общие стены с соседними комнатами остаются. Дом в памяти обновится.',
+    parameters: { type: 'object', properties: { room: { type: 'string' }, building: { type: 'string' }, floor: { type: 'number' } }, required: ['room'] },
+    async run(pal, { room, building, floor }) {
+      if (!handsReady(pal)) throw new ActionError(notReady(pal));
+      const body = pal.bot; const b = pickBuilding(pal, building);
+      const r = scopeRooms(b, room, floor)[0];
+      const cells = roomDemolition(b, r).filter((c) => { const n = body.blockAt(c.x, c.y, c.z)?.name; return n && !/^(air|cave_air|void_air)$/.test(n); });
+      let done = 0;
+      for (const c of cells) { if (pal.interrupted) break; try { await breakOne(pal, c); done++; } catch { /* дальше */ } }
+      b.rooms = b.rooms.filter((x) => x !== r);
+      const { name, ...data } = b;
+      if (b.rooms.length) pal.memory.saveBuilding(name, data); else pal.memory.removeBuilding(name);
+      return `Снёс «${r.name}» (${floorTitle(r.floor)}): убрано блоков ${done}/${cells.length}. Осталось комнат: ${b.rooms.length}.`;
+    },
   },
   {
     name: 'build_house',

@@ -72,6 +72,20 @@ export class Memory {
   locations() { return db.prepare('SELECT * FROM locations WHERE pal_id = ? ORDER BY name').all(this.palId); }
   removeLocation(name) { db.prepare('DELETE FROM locations WHERE pal_id = ? AND name = ?').run(this.palId, name.toLowerCase()); }
 
+  // ---------- постройки: план дома (этажи, комнаты с границами) ----------
+  saveBuilding(name, data) {
+    db.prepare(`INSERT INTO buildings (pal_id, name, data) VALUES (?,?,?)
+      ON CONFLICT(pal_id, name) DO UPDATE SET data=excluded.data, updated_at=datetime('now')`).run(this.palId, name.toLowerCase(), JSON.stringify(data));
+  }
+
+  getBuilding(name) {
+    const row = name ? db.prepare('SELECT * FROM buildings WHERE pal_id = ? AND name = ?').get(this.palId, name.toLowerCase()) : null;
+    return row ? { name: row.name, ...JSON.parse(row.data) } : null;
+  }
+
+  buildings() { return db.prepare('SELECT * FROM buildings WHERE pal_id = ? ORDER BY updated_at DESC').all(this.palId).map((r) => ({ name: r.name, ...JSON.parse(r.data) })); }
+  removeBuilding(name) { db.prepare('DELETE FROM buildings WHERE pal_id = ? AND name = ?').run(this.palId, name.toLowerCase()); }
+
   /**
    * Memory Extractor: раз в несколько реплик спрашиваем LLM «что из этого стоит запомнить?».
    * Сохраняем только значимое, а не каждое сообщение.

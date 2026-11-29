@@ -75,7 +75,16 @@ test('Дом без подвала и с подвалом', () => {
   assert.ok(b.ops.some((o) => o.block === 'ladder' && o.y < 0), 'в подвал ведёт лестница');
   assert.ok(!a.ops.some((o) => o.block === 'ladder'), 'одноэтажному дому без подвала лестница не нужна');
   assert.match(a.summary, /без подвала/);
-  assert.match(b.summary, /подвал глубиной 3/);
+  assert.match(b.summary, /подвал-кладовая глубиной 3/);
+  // подвал — комната: каменные стены и пол, свет на стенах, сундуки; в доме — мебель
+  assert.ok(b.ops.some((o) => o.block === 'stone_bricks' && o.y === -2 && (o.x === 0 || o.z === 0)), 'стены подвала');
+  assert.ok(b.ops.some((o) => o.block === 'chest' && o.y === -3), 'сундуки в подвале');
+  assert.ok(b.ops.some((o) => o.block === 'torch' && o.y < 0 && o.attach[1] === 0), 'факел в подвале на стене');
+  for (const it of ['crafting_table', 'furnace', 'chest', 'bookshelf']) assert.ok(a.ops.some((o) => o.block === it && o.y === 1), `в доме ${it}`);
+  assert.ok(a.ops.some((o) => /_bed$/.test(o.block)), 'кровать');
+  assert.ok(!a.ops.some((o) => o.block === 'torch' && o.attach[1] === -1), 'факелы не на полу');
+  assert.ok(a.ops.some((o) => o.block === 'oak_log'), 'углы из брёвен');
+  assert.ok(!house({ furnish: false }).ops.some((o) => o.block === 'crafting_table'), 'мебель можно отключить');
 });
 
 test('Двухэтажный дом: окна, дверь, лестница, материалы', () => {
@@ -135,12 +144,13 @@ test('Лимиты: свой дневной бюджет блокирует за
 test('Bedrock: чертёж → команды /fill и /setblock', async () => {
   const { opsToCommands } = await import('../src/bedrock/actions.js');
   const { BEDROCK_ACTIONS, ACTIONS } = await import('../src/actions/index.js');
-  const cmds = opsToCommands({ x: 10, y: 64, z: 20 }, house({ width: 5, length: 5, basement: true, basement_depth: 2, roof: 'flat' }).ops);
+  const plain = { width: 5, length: 5, basement: true, basement_depth: 2, roof: 'flat', furnish: false, corner_material: 'none' };
+  const cmds = opsToCommands({ x: 10, y: 64, z: 20 }, house(plain).ops);
   assert.ok(cmds.some((c) => /^fill \S+ \S+ \S+ \S+ \S+ \S+ air$/.test(c)), 'подвал копается через /fill … air');
   assert.ok(cmds.some((c) => c.startsWith('fill ') && c.endsWith(' oak_planks')), 'ряды блоков сжаты в /fill');
   assert.ok(cmds.some((c) => c.includes('wooden_door ["upper_block_bit"=true]')), 'дверь — две половины, Bedrock-id');
   assert.ok(cmds.some((c) => c.includes('ladder ["facing_direction"=5]')), 'лестница повернута от стены');
-  assert.ok(cmds.length < house({ width: 5, length: 5, basement: true, basement_depth: 2, roof: 'flat' }).ops.length / 2, 'команд заметно меньше, чем блоков');
+  assert.ok(cmds.length < house(plain).ops.length / 2, 'команд заметно меньше, чем блоков');
   // копание идёт раньше установки
   assert.ok(cmds.findIndex((c) => c.endsWith(' air')) < cmds.findIndex((c) => c.endsWith(' oak_planks')));
   const names = BEDROCK_ACTIONS.map((a) => a.name);
@@ -199,7 +209,7 @@ test('Режимы игры: инструменты и правила завис
   // Bedrock: правила те же, что в Java
   assert.ok(!names('adventure', 'bedrock').includes('build_house') && names('adventure', 'bedrock').includes('attack'));
   assert.ok(names('creative', 'bedrock').includes('get_item') && !names('survival', 'bedrock').includes('get_item'));
-  for (const a of ['attack', 'eat', 'equip', 'drop_items', 'give_items', 'sleep_in_bed', 'store_in_chest', 'take_from_chest', 'smelt_item', 'pickup_items']) {
+  for (const a of ['attack', 'eat', 'equip', 'drop_items', 'give_items', 'sleep_in_bed', 'store_in_chest', 'take_from_chest', 'smelt_item', 'pickup_items', 'build_rooms', 'describe_building', 'remove_in_building', 'place_in_building', 'remove_room']) {
     assert.ok(names('survival', 'bedrock').includes(a), `в Bedrock есть ${a}`);
   }
   assert.equal(normalizeMode('creative_spectator'), 'spectator');
@@ -210,3 +220,26 @@ test('Режимы игры: инструменты и правила завис
   assert.match(modePrompt('survival'), /добывать/);
   assert.equal(actionAllowed('collect_blocks', 'creative'), false);
 });
+
+test('Дом из комнат: план, проходы, лестница, мебель, осмотр, снос комнаты', async () => {
+  const { roomsPlan, roomBoxes, describeBuilding, findRoom, roomDemolition, itemName } = await import('../src/building/rooms.js');
+  const p = roomsPlan({ rooms: [
+    { name: 'кухня', floor: 0, width: 6, length: 6, furniture: ['печь', 'верстак'] },
+    { name: 'гостиная', floor: 0, width: 6, length: 6 },
+    { name: 'спальня', floor: 1, x: 0, z: 0, width: 6, length: 6, furniture: ['кровать'] },
+  ] });
+  assert.equal(itemName('верстак'), 'crafting_table');
+  assert.equal(p.rooms[1].x, 5, 'соседние комнаты делят стену');
+  assert.ok(p.ops.some((o) => o.dig && o.x === 5 && o.y === 1), 'проход между кухней и гостиной');
+  assert.ok(p.ops.some((o) => o.block === 'ladder' && o.y === 4), 'лестница на 2 этаж');
+  assert.ok(p.ops.some((o) => /_door$/.test(o.block || '')), 'входная дверь');
+  const world = new Map(); for (const o of p.ops) world.set(`${o.x},${o.y},${o.z}`, o.dig ? 'air' : o.block);
+  const b = { name: 'дом', origin: { x: 0, y: 0, z: 0 }, floorHeight: p.floorHeight, rooms: roomBoxes(p.rooms, { x: 0, y: 0, z: 0 }, p.floorHeight) };
+  const text = describeBuilding(b, (x, y, z) => ({ name: world.get(`${x},${y},${z}`) || 'air' }));
+  assert.match(text, /кухня.*crafting_table/s);
+  assert.match(text, /2 этаж[\s\S]*red_bed/);
+  const bedroom = findRoom(b, 'спальн', 1);
+  const cells = roomDemolition(b, bedroom);
+  assert.ok(cells.length > 0 && !cells.some((c) => c.y === 4 && c.x <= 5 && c.z <= 5), 'пол спальни = потолок кухни — не сносится');
+});
+

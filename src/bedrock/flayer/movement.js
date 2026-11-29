@@ -63,11 +63,12 @@ export function authInputBuilder(version) {
 
 // ---------------------------------------------------------------- поиск пути A*
 export function findPath(world, start, goal, { range = 1, maxNodes = 4000 } = {}) {
-  const solid = (x, y, z) => { const b = world.blockAt(x, y, z); return !b || b.solid; };
-  // вода проходима (мелководье, реки — физика сама плывёт), лава — нет
-  const free = (x, y, z) => { const b = world.blockAt(x, y, z); return b && !b.solid && !/lava|fire/.test(b.name); };
+  const climb = (x, y, z) => /ladder|vine/.test(world.blockAt(x, y, z)?.name || '');
+  const solid = (x, y, z) => { const b = world.blockAt(x, y, z); return !b || (b.solid && !climb(x, y, z)); };
+  // вода проходима (мелководье, реки — физика сама плывёт), лава — нет; лестница — проходима (по ней лезут)
+  const free = (x, y, z) => { const b = world.blockAt(x, y, z); return b && (!b.solid || climb(x, y, z)) && !/lava|fire/.test(b.name); };
   const wet = (x, y, z) => /water/.test(world.blockAt(x, y, z)?.name || '');
-  const standable = (x, y, z) => free(x, y, z) && free(x, y + 1, z) && (solid(x, y - 1, z) || wet(x, y, z) || wet(x, y - 1, z));
+  const standable = (x, y, z) => free(x, y, z) && free(x, y + 1, z) && (solid(x, y - 1, z) || wet(x, y, z) || wet(x, y - 1, z) || climb(x, y, z) || climb(x, y - 1, z));
   const key = (x, y, z) => `${x},${y},${z}`;
   const h = (x, y, z) => Math.hypot(x - goal.x, (y - goal.y) * 1.5, z - goal.z);
   const s = { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) };
@@ -81,6 +82,16 @@ export function findPath(world, start, goal, { range = 1, maxNodes = 4000 } = {}
     const cur = open.splice(bi, 1)[0];
     if (h(cur.x, cur.y, cur.z) < h(best.x, best.y, best.z)) best = cur;
     if (Math.hypot(cur.x - goal.x, cur.z - goal.z) <= range && Math.abs(cur.y - goal.y) <= 1.5) return rebuild(cur);
+    // вверх/вниз по лестнице (по вертикали в той же клетке)
+    for (const dy of [1, -1]) {
+      const y = cur.y + dy;
+      const onLadder = climb(cur.x, cur.y, cur.z) || climb(cur.x, y, cur.z);
+      if (!onLadder || !free(cur.x, y, cur.z) || !free(cur.x, y + 1, cur.z)) continue;
+      const k = key(cur.x, y, cur.z); const g = cur.g + 1.2;
+      if (seen.has(k) && seen.get(k) <= g) continue;
+      seen.set(k, g);
+      open.push({ x: cur.x, y, z: cur.z, g, f: g + h(cur.x, y, cur.z), parent: cur });
+    }
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       for (const dy of [0, 1, -1, -2, -3]) {
         const x = cur.x + dx; const y = cur.y + dy; const z = cur.z + dz;

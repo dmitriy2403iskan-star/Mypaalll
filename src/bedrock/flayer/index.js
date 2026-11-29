@@ -84,7 +84,7 @@ export function attachFlayer(body) {
   /** Сломать блок руками (как bot.dig). */
   body.dig = (pos) => { if (!body.hands) return Promise.reject(new Error(bodyProblem(body) || 'тело не готово')); return body.hands.dig(pos); };
   /** Поставить блок из инвентаря (как bot.placeBlock). */
-  body.placeBlock = (pos, item) => { if (!body.hands) return Promise.reject(new Error(bodyProblem(body) || 'тело не готово')); return body.hands.place(pos, item); };
+  body.placeBlock = (pos, item, attach) => { if (!body.hands) return Promise.reject(new Error(bodyProblem(body) || 'тело не готово')); return body.hands.place(pos, item, attach); };
   body.bodyProblem = () => bodyProblem(body);
   return body;
 }

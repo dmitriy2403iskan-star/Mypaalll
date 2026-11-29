@@ -31,7 +31,7 @@ function connect(name) {
 
 let server;
 // сторож: если что-то зависло (например, сервер молча закрыл соединение) — печатаем, что успели, и выходим
-const watchdog = setTimeout(() => { results.error = 'сторож: тест завис дольше 8 минут'; console.log(JSON.stringify(results, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2)); try { server?.kill(); } catch { /* */ } process.exit(1); }, 8 * 60000);
+const watchdog = setTimeout(() => { results.error = 'сторож: тест завис дольше 14 минут'; console.log(JSON.stringify(results, (k, x) => (typeof x === 'bigint' ? String(x) : x), 2)); try { server?.kill(); } catch { /* */ } process.exit(1); }, 14 * 60000);
 try {
   log(`скачиваю и запускаю BDS ${version} в ${root}`);
   server = await bds.startServerAndWait2(version, 180000, { root, path: root, 'server-port': port, 'server-portv6': port + 1 });
@@ -323,6 +323,30 @@ try {
     await step('creative', async () => `${await H.getCreative(pal, 'glass', 10)} шт., меню креатива: ${alex.crafting.creative.size}`);
     await alex.inventory.resync();
     J.glassGot = alex.inventory.count('glass') - glass0;
+    // ДОМ ИЗ КОМНАТ: построить, осмотреть, убрать верстак со 2 этажа (бот должен подняться по лестнице)
+    {
+      const acts = (await import('../src/bedrock/actions.js')).default;
+      const run = (n, a) => acts.find((x) => x.name === n).run(hpal, a);
+      const store = new Map(); const locs = new Map();
+      const hpal = {
+        bot: alex, interrupted: false, get gameMode() { return alex.gameMode; }, settings: () => ({ minecraft: { bedrock: { nativeMovement: true } } }),
+        memory: { add() {}, saveLocation(n, p) { locs.set(n, p); }, getLocation(n) { return locs.get(n); }, locations: () => [],
+          saveBuilding(n, d) { store.set(n, d); }, getBuilding(n) { const d = store.get(n); return d ? { name: n, ...d } : null; },
+          buildings: () => [...store].map(([n, d]) => ({ name: n, ...d })), removeBuilding(n) { store.delete(n); } },
+      };
+      const m = alex.movement.position;
+      await alex.command(`fill ${Math.floor(m.x) - 6} ${Math.floor(m.y)} ${Math.floor(m.z) - 12} ${Math.floor(m.x) + 6} ${Math.floor(m.y) + 10} ${Math.floor(m.z) - 3} air`, 6000);
+      await step('build_rooms', () => run('build_rooms', { name: 'тест', x: Math.floor(m.x) - 2, y: Math.floor(m.y) - 1, z: Math.floor(m.z) - 9,
+        rooms: [{ name: 'прихожая', floor: 1, width: 4, length: 4 }, { name: 'мастерская', floor: 2, x: 0, z: 0, width: 4, length: 4, furniture: ['верстак'] }] }));
+      await step('describe_building', async () => (await run('describe_building', { name: 'тест' })).slice(0, 600));
+      const b = store.get('тест');
+      const upper = b?.rooms.find((r) => r.floor === 1)?.box;
+      const tableIn = () => { if (!upper) return 0; let n = 0; for (let x = upper.x1; x <= upper.x2; x++) for (let z = upper.z1; z <= upper.z2; z++) for (let y = upper.y1 + 1; y < upper.y2; y++) if (alex.blockAt(x, y, z)?.name === 'crafting_table') n++; return n; };
+      J.tableBefore = tableIn();
+      await step('remove_in_building', () => run('remove_in_building', { item: 'верстак', floor: 2, building: 'тест' }));
+      await sleep(500);
+      J.tableAfter = tableIn();
+    }
     log('как в Java:', JSON.stringify(J));
     log('пакеты инвентаря Alex:', invPk.Alex.join(' '));
     log('пакеты инвентаря Steve:', invPk.Steve.join(' '));
@@ -350,6 +374,7 @@ try {
     eat: J.foodAfter > J.foodBefore, equip: /Экипировал/.test(J.equip || ''), give: J.steveGotBread >= 1,
     store: J.dirtStored >= 3, take: J.dirtBack >= 2, attack: /Победил/.test(J.attack || ''), smelt: J.stone >= 1,
     creative: J.glassGot >= 10, tunnel: J.diamondGot >= 1,
+    house: /Построил|готово/.test(J.build_rooms || '') && J.tableBefore >= 1, houseEdit: J.tableBefore >= 1 && J.tableAfter === 0,
   };
   // известное ограничение: BDS 1.16 не открывает печь по клику (сундук и верстак открываются) — не валим прогон, но печатаем
   if (/^1\.16/.test(version) && javaChecks.smelt === false) { results.knownLimitation = 'печь на 1.16 не открывается'; delete javaChecks.smelt; }

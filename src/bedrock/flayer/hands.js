@@ -249,7 +249,7 @@ export class Hands {
 
 
   /** Поставить блок из хотбара/инвентаря рядом с опорным блоком. target — куда ставим. */
-  async place(target, itemName) {
+  async place(target, itemName, attach) {
     target = { x: Math.floor(target.x), y: Math.floor(target.y), z: Math.floor(target.z) };
     let slot = this.inv.findSlot(itemName, true);
     // предмет в рюкзаке — переложить в хотбар, как сделал бы игрок
@@ -257,7 +257,14 @@ export class Hands {
     if (slot < 0) throw new Error(this.inv.count(itemName) ? `${itemName} не в хотбаре` : `Нет ${itemName}`);
     // опора: соседний твёрдый блок; кликаем по его грани, обращённой к цели
     let ref = null; let face = 1;
-    for (let f = 0; f < 6; f++) {
+    // attach [dx,dy,dz] — к какому соседу крепить (факел на стене, дверь на пол): этот вариант первым
+    if (attach) {
+      const n = { x: target.x + attach[0], y: target.y + attach[1], z: target.z + attach[2] };
+      const b = this.world.blockAt(n.x, n.y, n.z);
+      const f = FACE_VEC.findIndex(([dx, dy, dz]) => dx === -attach[0] && dy === -attach[1] && dz === -attach[2]);
+      if (b && b.solid && f >= 0) { ref = n; face = f; }
+    }
+    for (let f = 0; f < 6 && !ref; f++) {
       const [dx, dy, dz] = FACE_VEC[f];
       const n = { x: target.x - dx, y: target.y - dy, z: target.z - dz };
       const b = this.world.blockAt(n.x, n.y, n.z);

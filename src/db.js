@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS locations (
   UNIQUE (pal_id, name)
 );
 
+CREATE TABLE IF NOT EXISTS buildings (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  pal_id      INTEGER NOT NULL REFERENCES pals(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  data        TEXT NOT NULL,
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (pal_id, name)
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   pal_id      INTEGER NOT NULL REFERENCES pals(id) ON DELETE CASCADE,

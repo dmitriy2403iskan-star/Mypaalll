@@ -22,7 +22,9 @@ export function house(o = {}) {
   const wall = o.wall_material || 'oak_planks';
   const floorMat = o.floor_material || wall;
   const roofMat = o.roof_material || wall;
-  const pillar = o.corner_material || null;            // например oak_log по углам
+  // углы из брёвен той же породы — дом выглядит «как у игрока» (можно отключить corner_material: "none")
+  const woodOf = WOODS.find((wd) => wall.startsWith(`${wd}_`));
+  const pillar = o.corner_material === 'none' ? null : (o.corner_material || (woodOf && /planks$/.test(wall) ? `${woodOf === 'crimson' || woodOf === 'warped' ? `${woodOf}_stem` : woodOf === 'bamboo' ? 'bamboo_block' : `${woodOf}_log`}` : null));
   const windowMat = o.window_material || 'glass_pane';
   const basement = Boolean(o.basement);
   const bDepth = clamp(o.basement_depth ?? 3, 2, 6);
@@ -30,6 +32,8 @@ export function house(o = {}) {
   const windows = o.windows !== false;
   const door = o.door !== false;
   const torches = o.torches !== false;
+  const furnish = o.furnish !== false;                   // мебель: кровать, верстак, печь, сундуки, полки
+  const bWall = o.basement_material || 'stone_bricks';   // стены и пол подвала
   const ladders = floors > 1 || basement;
 
   const ops = [];
@@ -41,12 +45,12 @@ export function house(o = {}) {
   const doorX = Math.floor(w / 2);
   const topY = floors * fh;                               // уровень потолка/крыши
 
-  // 1. Подвал: выкапываем внутренность под домом, пол подвала — floor_material
+  // 1. Подвал — настоящая комната: выкопать, каменные стены и пол (внутренность — от 1 до w-2)
   if (basement) {
     for (let y = -1; y >= -bDepth; y--) for (let x = 1; x < w - 1; x++) for (let z = 1; z < l - 1; z++) dig(x, y, z);
-    for (let x = 1; x < w - 1; x++) for (let z = 1; z < l - 1; z++) set(x, -bDepth - 1, z, floorMat);
-    if (o.basement_lined) {
-      for (let y = -bDepth; y <= -1; y++) for (let x = 0; x < w; x++) for (let z = 0; z < l; z++) if (edge(x, z)) set(x, y, z, wall);
+    for (let x = 0; x < w; x++) for (let z = 0; z < l; z++) set(x, -bDepth - 1, z, bWall);
+    if (o.basement_lined !== false) {
+      for (let y = -bDepth; y <= -1; y++) for (let x = 0; x < w; x++) for (let z = 0; z < l; z++) if (edge(x, z)) set(x, y, z, bWall);
     }
   }
 
@@ -109,18 +113,45 @@ export function house(o = {}) {
     for (let y = from; y <= to; y++) ops.push({ x: ladderX, y, z: ladderZ, block: 'ladder', attach: [-1, 0, 0] });
   }
 
-  // 7. Дверь и факелы (ставятся последними)
+  // 7. Дверь, свет на стенах (не на полу), мебель — ставятся последними
   if (door) ops.push({ x: doorX, y: 1, z: 0, block: o.door_material || doorFor(wall), attach: [0, -1, 0] });
+  const free = new Set(); // клетки внутри, занятые мебелью/лестницей — чтобы не ставить друг на друга
+  const take = (x, y, z) => { const k = `${x},${y},${z}`; if (free.has(k)) return false; free.add(k); return true; };
+  if (ladders) for (let y = (basement ? -bDepth : 1); y <= (floors - 1) * fh + 1; y++) take(ladderX, y, ladderZ);
+  take(doorX, 1, 1); take(doorX, 2, 1); // проход у двери
+  const wallTorch = (x, y, z, attach) => { if (take(x, y, z)) ops.push({ x, y, z, block: 'torch', attach, optional: true }); };
+  const item = (x, y, z, block, extra = {}) => { if (take(x, y, z)) ops.push({ x, y, z, block, attach: [0, -1, 0], optional: true, ...extra }); };
   if (torches) {
     for (let f = 0; f < floors; f++) {
-      const y = f * fh + 1;
-      ops.push({ x: w - 2, y, z: 1, block: 'torch', attach: [0, -1, 0], optional: true });
-      ops.push({ x: w - 2, y, z: l - 2, block: 'torch', attach: [0, -1, 0], optional: true });
+      const y = f * fh + 2;
+      wallTorch(w - 2, y, Math.floor(l / 2), [1, 0, 0]);     // на правой стене
+      wallTorch(1, y, Math.floor(l / 2) - 1, [-1, 0, 0]);    // на левой стене
+      wallTorch(Math.floor(w / 2), y, l - 2, [0, 0, 1]);     // на задней стене
     }
-    if (basement) ops.push({ x: w - 2, y: -bDepth, z: 1, block: 'torch', attach: [0, -1, 0], optional: true });
+  }
+  if (furnish) {
+    // первый этаж: рабочий угол у входа слева, сундук справа, полки у задней стены, ковёр в центре
+    item(1, 1, 1, 'crafting_table');
+    item(2, 1, 1, 'furnace');
+    item(w - 2, 1, 1, 'chest');
+    for (let x = 2; x < w - 2; x += 1) if (x !== Math.floor(w / 2)) item(x, 1, l - 2, 'bookshelf');
+    // кровать: на последнем этаже у правой стены (изголовье к задней стене)
+    const by = (floors - 1) * fh + 1;
+    if (take(w - 2, by, l - 2) && take(w - 2, by, l - 3)) ops.push({ x: w - 2, y: by, z: l - 3, block: o.bed_material || 'red_bed', attach: [0, -1, 0], optional: true, bed: true });
+    if (w >= 7 && l >= 7) item(Math.floor(w / 2), 1, Math.floor(l / 2), o.carpet_material || 'red_carpet');
+    // подвал — кладовая: сундуки вдоль стены, бочка, печь, свет
+    if (basement) {
+      const y = -bDepth;
+      for (let x = 2; x < Math.min(w - 2, 6); x++) item(x, y, l - 2, 'chest');
+      item(w - 2, y, 1, 'barrel');
+      item(w - 2, y, 2, 'furnace');
+      if (torches) { wallTorch(1, y + 1, 1, [-1, 0, 0]); wallTorch(w - 2, y + 1, l - 2, [1, 0, 0]); }
+    }
+  } else if (basement && torches) {
+    wallTorch(1, -bDepth + 1, 1, [-1, 0, 0]); wallTorch(w - 2, -bDepth + 1, l - 2, [1, 0, 0]);
   }
 
-  const summary = `дом ${w}x${l}, этажей ${floors}${basement ? `, подвал глубиной ${bDepth}` : ', без подвала'}, крыша ${roof}, стены ${wall}${windows ? `, окна ${windowMat}` : ''}${door ? ', дверь' : ''}`;
+  const summary = `дом ${w}x${l}, этажей ${floors}${basement ? `, подвал-кладовая глубиной ${bDepth} (стены ${bWall})` : ', без подвала'}, крыша ${roof}, стены ${wall}${pillar ? `, углы ${pillar}` : ''}${windows ? `, окна ${windowMat}` : ''}${door ? ', дверь' : ''}${furnish ? ', мебель (кровать, верстак, печь, сундуки, полки)' : ''}`;
   return { ops: dedupe(ops).map((op) => ({ ...op, replace: true })), summary, size: { w, l, h: topY + (roof === 'gable' ? Math.ceil(w / 2) : 1) } };
 }
 
