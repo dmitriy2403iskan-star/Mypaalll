@@ -1,6 +1,7 @@
 // Context Manager: решает, что из состояния мира реально нужно LLM прямо сейчас.
 // Полный снимок мира дорогой и шумный — отправляем только релевантное.
 
+import { buildMode } from '../building/commands.js';
 import { modePrompt } from './modes.js';
 
 const INTENTS = {
@@ -33,7 +34,10 @@ export function buildContext(pal, message = '') {
   if (s.edition === 'bedrock' && pal.bot?.permissionProblem?.('mine')) lines.push(`ВАЖНО: ${pal.bot.permissionProblem('mine')}. Пока права не дадут, не пытайся копать, строить и крафтить у верстака — попроси игрока.`);
   lines.push(`Здоровье ${s.health}/20, сытость ${s.food}/20, в руке: ${s.heldItem || 'ничего'}, режим игры: ${s.gameMode}`);
   if (pal.mode) lines.push(`Фоновый режим: ${pal.mode.type} → ${pal.mode.player}`);
-  lines.push(`\n# ${modePrompt(pal.gameMode, s.edition === 'bedrock' ? 'bedrock' : 'java')}\n`);
+  lines.push(`\n# ${modePrompt(pal.gameMode, s.edition === 'bedrock' ? 'bedrock' : 'java')}`);
+  lines.push(buildMode() === 'commands'
+    ? 'Режим стройки (настройка приложения): БЫСТРО КОМАНДАМИ — материалы не нужны, не собирай их, сразу строй (dry_run не обязателен).\n'
+    : 'Режим стройки (настройка приложения): ПОСЛОЙНО руками, как игрок.\n');
 
   const inv = Object.entries(s.inventory);
   lines.push(`Инвентарь: ${inv.length ? inv.map(([k, v]) => `${k}×${v}`).join(', ') : 'пусто'}`);

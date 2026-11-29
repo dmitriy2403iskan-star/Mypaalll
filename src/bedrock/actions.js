@@ -3,6 +3,7 @@
 import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
 import { fmt } from '../building/executor.js';
+import { buildMode } from '../building/commands.js';
 import { designFor, designReport, DESIGN_PARAMS, DESIGN_DESCRIPTION } from '../building/design.js';
 import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
@@ -75,13 +76,13 @@ function originFor(pal, args) {
 
 async function build(pal, plan, args, title) {
   const origin = originFor(pal, args);
-  // выживание: строим руками из своего инвентаря, как в Java; креатив — быстро командами
-  if (pal.gameMode !== 'creative' && handsReady(pal) && args.use_commands !== true) {
-    return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
-  }
-  // как игрок: руками, блок за блоком (в креативе блоки — из меню креатива). Командами — только если попросили «быстро»
+  // режим из настроек приложения: послойно руками (как игрок) или быстро командами
   const canCommand = pal.bot.commandsEnabled !== false && (!pal.bot.permissions || pal.bot.permissions.level === 'operator');
-  if (handsReady(pal) && !(args.use_commands === true && canCommand)) return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
+  const wantCommands = buildMode(args) === 'commands';
+  if (handsReady(pal) && !(wantCommands && canCommand)) {
+    const note = wantCommands ? 'Команды недоступны (нужны читы и права оператора) — строю послойно. ' : '';
+    return note + await buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
+  }
   const cmds = opsToCommands(origin, plan.ops, pal.bot.version);
   const bill = billOfMaterials(plan.ops);
   if (args.dry_run) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Блоков: ${fmt(bill)}. Команд: ${cmds.length}. (Bedrock: строю командами, материалы не тратятся.)`;
@@ -97,6 +98,7 @@ async function build(pal, plan, args, title) {
 const BUILD_POS = {
   x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' },
   dry_run: { type: 'boolean' }, remember_as: { type: 'string' },
+  use_commands: { type: 'boolean', description: 'Не указывай — режим стройки задан в настройках. true — быстро командами, false — послойно руками (только если игрок прямо попросил)' },
 };
 
 const BLOCKED = /^\/?(op|deop|stop|kick|ban|ban-ip|pardon|whitelist|allowlist|permission|reload|save|transfer|setmaxplayers|changesetting)\b/i;
@@ -449,7 +451,7 @@ export default [
         add: { type: 'boolean', description: 'Пристроить к существующему дому' },
         wall_material: { type: 'string' }, floor_material: { type: 'string' }, roof_material: { type: 'string' }, window_material: { type: 'string' }, basement_material: { type: 'string' },
         floor_height: { type: 'number' }, windows: { type: 'boolean' }, entrance: { type: 'string', description: 'Комната со входной дверью' },
-        ...BUILD_POS, use_commands: { type: 'boolean', description: 'Быстро командами (если есть читы и опка)' },
+        ...BUILD_POS,
       },
       required: ['rooms'],
     },
@@ -573,7 +575,7 @@ export default [
     description: DESIGN_DESCRIPTION,
     parameters: {
       type: 'object',
-      properties: { ...DESIGN_PARAMS, ...BUILD_POS, use_commands: { type: 'boolean', description: 'Быстро командами (если есть читы и опка)' } },
+      properties: { ...DESIGN_PARAMS, ...BUILD_POS },
       required: ['request'],
     },
     async run(pal, args) {

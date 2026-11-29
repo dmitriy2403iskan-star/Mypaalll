@@ -93,3 +93,27 @@ test('Архитектор: битый JSON и ошибки физики не д
 test('parseJson: висячие запятые и комментарии', () => {
   assert.deepEqual(parseJson('```json\n{"a":[1,2,],} // ок\n```'), { a: [1, 2] });
 });
+
+test('Режимы стройки: настройка приложения и команды Java', async () => {
+  const { buildMode, javaCommands } = await import('../src/building/commands.js');
+  const { settings } = await import('../src/config.js');
+  const { house } = await import('../src/building/blueprints.js');
+  settings.data.agent.buildMode = 'layers';
+  assert.equal(buildMode({}), 'layers');
+  assert.equal(buildMode({ use_commands: true }), 'commands');
+  settings.data.agent.buildMode = 'commands';
+  assert.equal(buildMode({}), 'commands');
+  assert.equal(buildMode({ use_commands: false }), 'layers');
+  settings.data.agent.buildMode = 'layers';
+
+  const cmds = javaCommands({ x: 100, y: 64, z: 200 }, house({ floors: 2 }).ops);
+  assert.ok(cmds.some((c) => /^fill 100 64 200 100 64 206 oak_planks$/.test(c)), 'ряды сжаты в /fill');
+  assert.ok(cmds.some((c) => /oak_door\[half=upper/.test(c)) && cmds.some((c) => /oak_door\[half=lower/.test(c)));
+  assert.ok(cmds.some((c) => /ladder\[facing=east\]/.test(c)));
+  assert.ok(cmds.some((c) => /red_bed\[part=head/.test(c)));
+  const firstDoor = cmds.findIndex((c) => /door/.test(c));
+  const lastPlain = cmds.findLastIndex((c) => /oak_planks$/.test(c));
+  assert.ok(firstDoor > lastPlain, 'навесное ставится после стен');
+  const c2 = compile(MILL);
+  assert.ok(javaCommands({ x: 0, y: 64, z: 0 }, c2.ops).length < c2.ops.length, 'мельница сжата в меньшее число команд');
+});

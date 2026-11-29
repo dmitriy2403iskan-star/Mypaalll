@@ -212,6 +212,14 @@
             <label>Язык <select name="agent.language"><option value="ru">русский</option><option value="en">English</option></select></label>
             <label class="check"><input type="checkbox" name="agent.memoryExtraction"> Авто-память</label>
           </div>
+          <h3>Стройка</h3>
+          <div class="row">
+            <label>Как строить <select name="agent.buildMode">
+              <option value="layers">Послойно — руками, блок за блоком, как игрок</option>
+              <option value="commands">Быстро — командами /fill и /setblock</option>
+            </select></label>
+          </div>
+          <p class="hint">«Быстро» нужны читы и права оператора у бота, материалы не тратятся. Если команды не сработают, бот достроит послойно.</p>
           <h3>Рефлексы</h3>
           <div class="row">
             <label class="check"><input type="checkbox" name="reflex.autoEat"> Автоеда</label>

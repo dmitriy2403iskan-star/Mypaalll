@@ -1,5 +1,6 @@
 // Строительство. LLM описывает ЧТО построить (параметры или свой чертёж), а executor решает КАК.
-import { ActionError, Vec3, isAir, placeAt } from './util.js';
+import { ActionError, Vec3, isAir, placeAt, sleep } from './util.js';
+import { buildMode, javaCommands } from '../building/commands.js';
 import { house, simple, custom } from '../building/blueprints.js';
 import { resolveOrigin, analyze, execute, fmt } from '../building/executor.js';
 import { designFor, designReport, DESIGN_PARAMS, DESIGN_DESCRIPTION } from '../building/design.js';
@@ -10,7 +11,26 @@ const POS = {
   z: { type: 'number' },
   dry_run: { type: 'boolean', description: 'true — только посчитать материалы и показать план, ничего не строить' },
   allow_partial: { type: 'boolean', description: 'Строить, даже если материалов не хватает на всё' },
+  use_commands: { type: 'boolean', description: 'Не указывай — режим стройки задан в настройках. true — быстро командами, false — послойно руками (только если игрок прямо попросил)' },
 };
+
+/** Быстрый режим: чертёж командами /fill и /setblock. Возвращает отчёт или null, если команды не сработали. */
+async function buildByCommands(pal, plan, origin, args, title) {
+  const { bot } = pal;
+  const before = analyze(bot, origin, plan.ops).todo.length;
+  if (!before) return 'Постройка уже завершена.';
+  const cmds = javaCommands(origin, plan.ops);
+  if (args.dry_run) return `${title}: ${plan.summary}. Угол ${origin}, размер ${plan.size.w}x${plan.size.l}, высота ~${plan.size.h}. Режим: быстро командами — ${cmds.length} команд, материалы не нужны.`;
+  for (const c of cmds) {
+    if (pal.interrupted) break;
+    bot.chat(`/${c}`);
+    await sleep(60);
+  }
+  await sleep(1500); // ждём, пока сервер пришлёт изменённые блоки
+  const left = analyze(bot, origin, plan.ops).todo.length;
+  if (left >= before) return null;
+  return `${title} — готово командами: ${plan.summary}. Команд ${cmds.length}, расхождений с чертежом ${left}. Угол ${origin}.`;
+}
 
 async function run(pal, plan, args, title) {
   const { bot } = pal;
@@ -21,11 +41,23 @@ async function run(pal, plan, args, title) {
 Нужно материалов: ${fmt(a.bill)}. ${bot.game?.gameMode === 'creative' ? 'Креатив: материалы возьму из инвентаря креатива, собирать ничего не нужно.' : Object.keys(a.missing).length ? `Не хватает: ${fmt(a.missing)}.` : 'Всего хватает.'}
 Копать блоков: ${a.digs}.`;
   }
+  let prefix = '';
+  if (buildMode(args) === 'commands') {
+    const res = await buildByCommands(pal, plan, origin, args, title);
+    if (res) {
+      if (!args.dry_run) {
+        pal.memory.add('episodic', `Построил ${plan.summary} в ${origin}`, 3);
+        if (args.remember_as) pal.memory.saveLocation(args.remember_as, origin.offset(Math.floor(plan.size.w / 2), 1, -1), bot.game.dimension);
+      }
+      return res;
+    }
+    prefix = 'Команды не сработали (нужны читы и права оператора) — строю послойно. ';
+  }
   const r = await execute(pal, origin, plan.ops, { allowPartial: args.allow_partial });
-  if (r.note) return r.note;
+  if (r.note) return prefix + r.note;
   pal.memory.add('episodic', `Построил ${plan.summary} в ${origin}`, 3);
   if (args.remember_as) pal.memory.saveLocation(args.remember_as, origin.offset(Math.floor(plan.size.w / 2), 1, -1), bot.game.dimension);
-  const parts = [`${title} — готово: ${plan.summary}. Поставлено ${r.placed}, выкопано ${r.dug}. Угол ${origin}.`];
+  const parts = [`${prefix}${title} — готово: ${plan.summary}. Поставлено ${r.placed}, выкопано ${r.dug}. Угол ${origin}.`];
   if (r.skipped.length) parts.push(`Пропущено: ${r.skipped.slice(0, 5).join('; ')}.`);
   if (r.failed.length) parts.push(`Не получилось ${r.failed.length}: ${r.failed.slice(0, 3).join('; ')}.`);
   if (!r.placed && !r.dug) throw new ActionError(parts.join(' '));
