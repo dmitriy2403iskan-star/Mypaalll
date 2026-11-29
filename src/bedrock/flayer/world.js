@@ -172,7 +172,8 @@ export class BedrockWorld extends EventEmitter {
     if (y < col.minY || y >= col.maxY) return { name: 'air', solid: false };
     try {
       const b = col.getBlock({ x: x & 15, y, z: z & 15, l: 0 }, false);
-      return { name: b.name, stateId: b.stateId, solid: isSolid(this.registry, b.name) };
+      // states — свойства блока (рост урожая и т.п.), считаются только по запросу
+      return { name: b.name, stateId: b.stateId, solid: isSolid(this.registry, b.name), get states() { try { return b.getProperties?.() || {}; } catch { return {}; } } };
     } catch {
       return null;
     }

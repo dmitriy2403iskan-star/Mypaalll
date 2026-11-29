@@ -2,7 +2,7 @@
 import { settings } from '../config.js';
 import { modeProfile } from '../agent/modes.js';
 import { isHostileType } from './flayer/entities.js';
-import { fight, eatBest } from './handsActions.js';
+import { fight, eatBest, pickupItems, autoArmor } from './handsActions.js';
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
@@ -47,11 +47,18 @@ export class BedrockReflex {
         const enemy = hostile(center, radius);
         if (enemy && enemy.type !== 'creeper' && (target || Date.now() - this.lastHurt < 3000 || !pal.busy)) {
           pal.log('reflex', `Атакую ${enemy.type}`);
-          await fight(pal, enemy, { timeoutMs: 15000 });
+          const r = await fight(pal, enemy, { timeoutMs: 15000 });
+          if (r.won && !pal.busy && !guarding) await pickupItems(pal, 5).catch(() => {}); // подобрать дроп
           return;
         }
       }
-      // 3. Еда
+      // 3. Броня: нашёл/скрафтил — сразу надеть в пустые слоты (раз в 10 с, когда не занят)
+      if (!pal.busy && Date.now() - (this.armorAt || 0) > 10000) {
+        this.armorAt = Date.now();
+        const put = await autoArmor(pal).catch(() => []);
+        if (put.length) pal.log('reflex', `Надел: ${put.join(', ')}`);
+      }
+      // 4. Еда
       if (mp.eat && cfg.autoEat !== false && body.food <= 14) {
         const ate = await eatBest(pal);
         if (ate) pal.log('reflex', `Поел: ${ate}`);

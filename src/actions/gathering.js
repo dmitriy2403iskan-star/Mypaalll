@@ -1,4 +1,5 @@
-import { ActionError, countItem, sleep, gotoPos } from './util.js';
+import { ActionError, countItem, sleep, gotoPos, Vec3 } from './util.js';
+import { CROPS, cropRipe } from '../bedrock/handsActions.js';
 import { findBlocks } from '../minecraft/world.js';
 
 /** Что выпадает из блока: stone → cobblestone и т.п. */
@@ -74,6 +75,37 @@ export default [
       }
       await sleep(400);
       return n ? `Подобрал предметы (${n} куч).` : 'Рядом нечего подбирать.';
+    },
+  },
+  {
+    name: 'harvest_crops',
+    description: 'Собрать зрелый урожай рядом (пшеница, морковь, картофель, свёкла), сразу посадить заново и подобрать всё. «Собери урожай», «убери грядки».',
+    parameters: { type: 'object', properties: { radius: { type: 'number', description: 'по умолчанию 16' } } },
+    async run(pal, { radius = 16 }) {
+      const { bot } = pal;
+      const ripe = bot.findBlocks({
+        matching: (b) => Boolean(CROPS[b.name]) && cropRipe(b.name, b.getProperties?.() || {}),
+        maxDistance: Math.min(32, radius), count: 48,
+      }).map((p) => bot.blockAt(p)).filter(Boolean);
+      if (!ripe.length) throw new ActionError('Рядом нет зрелого урожая (пшеница, морковь, картофель, свёкла).');
+      let got = 0; let planted = 0;
+      for (const b of ripe) {
+        if (pal.interrupted) break;
+        try {
+          await gotoPos(pal, b.position, 3, 20_000);
+          await bot.dig(bot.blockAt(b.position), true);
+          got++;
+          await sleep(200);
+          const seed = bot.inventory.items().find((i) => i.name === CROPS[b.name]);
+          const soil = bot.blockAt(b.position.offset(0, -1, 0));
+          if (seed && soil?.name === 'farmland') {
+            await bot.equip(seed, 'hand');
+            await bot.placeBlock(soil, new Vec3(0, 1, 0)).then(() => planted++).catch(() => {});
+          }
+        } catch { /* недоступно — дальше */ }
+      }
+      await sleep(400);
+      return `Собрал урожай: ${got}, посадил заново: ${planted}. Подбери дроп через pickup_items, если что-то осталось.`;
     },
   },
 ];

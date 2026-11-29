@@ -30,7 +30,7 @@ export const MODES = {
     prompt: `Режим: ПРИКЛЮЧЕНИЕ. Ломать и ставить блоки нельзя (кроме разрешённых картой).
 - Не пытайся строить и копать — честно скажи, что в этом режиме нельзя.
 - Можно: ходить, следовать, охранять, сражаться, торговать предметами, крафтить из того, что есть, пользоваться сундуками.`,
-    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'design_build', 'get_item'],
+    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'design_build', 'harvest_crops', 'get_item'],
     reflex: { eat: true, flee: true, defend: true },
     freeBlocks: false,
   },

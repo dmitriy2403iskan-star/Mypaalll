@@ -477,26 +477,41 @@ export function findEntity(body, target, radius = 32) {
   }, radius);
 }
 
-/** Бой до победы (как bot.pvp.attack): подходить, бить с кулдауном, следить за смертью цели. */
+/** Бой до победы (как bot.pvp.attack): догонять, повернуться к цели, бить с кулдауном, следить за смертью цели. */
 export async function fight(pal, entity, { timeoutMs = 30000 } = {}) {
   const body = pal.bot;
   await equipWeapon(body);
+  // следование за игроком на время боя ставим на паузу: оно каждый тик поворачивает бота к игроку
+  const follow = body.movement.follow; body.movement.follow = null;
+  try { return await fightLoop(pal, entity, timeoutMs); } finally { if (follow && !body.movement.follow) body.movement.follow = follow; }
+}
+
+async function fightLoop(pal, entity, timeoutMs) {
+  const body = pal.bot;
   const t0 = Date.now();
-  let hits = 0;
+  let hits = 0; let landed = 0; let lastHurt = entity.hurtAt || 0; let reach = 2.8;
   while (Date.now() - t0 < timeoutMs && !pal.interrupted && !body.ended) {
     const e = body.entities.get(String(entity.id));
-    if (!e || !e.alive) return { won: true, hits };
+    if (!e || !e.alive) return { won: true, hits, landed };
+    if ((e.hurtAt || 0) > lastHurt) { landed++; lastHurt = e.hurtAt; }
     const me = body.movement.position;
-    if (dist(me, e.position) > 3) {
-      await body.goto({ x: e.position.x, y: e.position.y, z: e.position.z }, 2.2, 2500).catch(() => {});
+    if (dist(me, e.position) > reach) {
+      // короткие рывки: цель двигается, поэтому не ждём «дошёл», а каждые 0.8 с перепроверяем
+      await body.goto({ x: e.position.x, y: e.position.y, z: e.position.z }, Math.max(1.2, reach - 0.8), 800).catch(() => {});
       continue;
     }
+    body.movement.setGoal(null);
+    // сначала повернуться: поворот уходит на сервер со следующим тиком движения, иначе удар «в спину» не засчитывается
+    body.movement.lookAt({ x: e.position.x, y: e.position.y + 0.9, z: e.position.z });
+    await sleep(110);
     body.hands.attack(e);
     hits++;
-    await sleep(650); // кулдаун удара оружием
+    await sleep(550); // кулдаун: моб неуязвим ~0.5 с после удара
+    // удары не доходят — подойти вплотную
+    if (hits >= 4 && !landed) reach = 1.8;
   }
   const e = body.entities.get(String(entity.id));
-  return { won: !e || !e.alive, hits };
+  return { won: !e || !e.alive, hits, landed };
 }
 
 export async function attackTarget(pal, target) {
@@ -505,8 +520,13 @@ export async function attackTarget(pal, target) {
   const e = findEntity(body, target);
   if (!e) throw new ActionError(`Рядом нет ${target}.`);
   if (e.type === 'player' && e.name === pal.owner?.()) throw new ActionError('Я не буду атаковать своего напарника.');
-  const { won, hits } = await fight(pal, e);
-  return won ? `Победил ${e.name || e.type} (ударов: ${hits}).` : `Бой с ${e.name || e.type} прерван (ударов: ${hits}).`;
+  const { won, hits, landed } = await fight(pal, e);
+  if (won) {
+    await pickupItems(pal, 6).catch(() => {}); // подобрать дроп, как игрок
+    return `Победил ${e.name || e.type} (ударов: ${hits}).`;
+  }
+  if (hits && !landed) throw new ActionError(`Бью ${e.name || e.type}, но удары не проходят (${hits}). Возможно, в мире запрещено бить мобов моим правам — дай мне «Участник».`);
+  return `Бой с ${e.name || e.type} прерван (ударов: ${hits}).`;
 }
 
 /** Съесть лучшую еду (как eatBest в Java). */
@@ -720,4 +740,63 @@ export async function pickupItems(pal, radius = 16) {
   const after = body.inventory.summary(); const got = {};
   for (const [k, v] of Object.entries(after)) if (v > (before[k] || 0)) got[k] = v - (before[k] || 0);
   return Object.keys(got).length ? `Подобрал: ${fmt(got)}.` : 'Рядом нечего подбирать.';
+}
+
+// ---------------------------------------------------------------- урожай и броня (удобство в выживании)
+export const CROPS = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', beetroot: 'beetroot_seeds', beetroots: 'beetroot_seeds' };
+/** Созрел ли урожай: Bedrock — growth 7, Java — age 7 (свёкла — age 3). */
+export function cropRipe(name, states = {}) {
+  const g = Number(states.growth ?? states.age ?? -1);
+  if (/beetroot/.test(name) && states.age !== undefined) return g >= 3;
+  return g >= 7;
+}
+
+/** Собрать зрелый урожай рядом и посадить заново (как игрок на ферме). */
+export async function harvestCrops(pal, radius = 16, max = 48) {
+  needPermission(pal, 'mine');
+  const body = pal.bot;
+  const me = body.movement.position;
+  const ripe = [];
+  for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (let dy = -4; dy <= 4; dy++) {
+    const x = Math.floor(me.x) + dx; const y = Math.floor(me.y) + dy; const z = Math.floor(me.z) + dz;
+    const b = body.blockAt(x, y, z);
+    if (b && CROPS[b.name] && cropRipe(b.name, b.states)) ripe.push({ x, y, z, name: b.name });
+  }
+  if (!ripe.length) throw new ActionError('Рядом нет зрелого урожая (пшеница, морковь, картофель, свёкла).');
+  ripe.sort((a, b) => dist(a, me) - dist(b, me));
+  let got = 0; let planted = 0; const fails = [];
+  for (const c of ripe.slice(0, max)) {
+    if (pal.interrupted) break;
+    try {
+      await approach(pal, c, 4);
+      if (!(await body.dig(c))) continue;
+      got++;
+      await sleep(150);
+      const seed = CROPS[c.name];
+      if (body.inventory.count(seed)) {
+        const ok = await body.placeBlock({ ...c, attach: [0, -1, 0] }, itemFor(body, seed), [0, -1, 0]).catch(() => false);
+        if (ok) planted++;
+      }
+    } catch (e) { fails.push(e.message); }
+  }
+  await pickupItems(pal, radius).catch(() => {});
+  return `Собрал урожай: ${got}, посадил заново: ${planted}.${fails.length ? ` Не вышло: ${fails.slice(0, 2).join('; ')}` : ''}`;
+}
+
+const ARMOR_SLOTS = { head: /_helmet$|turtle_helmet/, torso: /_chestplate$/, legs: /_leggings$/, feet: /_boots$/ };
+const ARMOR_TIER = ['netherite', 'diamond', 'iron', 'chainmail', 'golden', 'leather', 'turtle'];
+/** Надеть броню из инвентаря в пустые слоты (вызывается рефлексом). Возвращает, что надето. */
+export async function autoArmor(pal) {
+  const body = pal.bot;
+  const worn = (body.worn ||= {});
+  const put = [];
+  for (const [where, re] of Object.entries(ARMOR_SLOTS)) {
+    if (worn[where]) continue;
+    const have = Object.keys(body.inventory.summary?.() || {}).filter((n) => re.test(n))
+      .sort((a, b) => ARMOR_TIER.findIndex((t) => a.startsWith(t)) - ARMOR_TIER.findIndex((t) => b.startsWith(t)));
+    if (!have.length) continue;
+    const r = await body.crafting.wear(body.inventory.findSlot(have[0]), where).catch((e) => ({ ok: false, error: e.message }));
+    if (r.ok) put.push(have[0]); else worn[where] = '?'; // слот, видимо, занят — больше не пытаемся
+  }
+  return put;
 }

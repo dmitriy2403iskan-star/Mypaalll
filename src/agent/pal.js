@@ -5,7 +5,9 @@ import { pals as palsDb } from '../db.js';
 import { createBot } from '../minecraft/bot.js';
 import { snapshot } from '../minecraft/world.js';
 import { chat } from '../llm/router.js';
-import { toolSchemas, runAction } from '../actions/index.js';
+import { toolSchemas, runAction, actionsFor } from '../actions/index.js';
+import { quickCommand } from './quick.js';
+import { actionAllowed } from './modes.js';
 import { ReflexEngine } from '../reflex/reflex.js';
 import { Memory } from './memory.js';
 import { TaskManager } from './tasks.js';
@@ -303,6 +305,16 @@ export class Pal extends EventEmitter {
       return;
     }
     this.autoContinue = 0;
+    // быстрые команды без нейросети: экономят лимиты и отвечают мгновенно
+    const quick = settings.get().agent.quickCommands !== false ? quickCommand(stripped, from, this) : null;
+    if (quick && (quick.reply || (actionsFor(this).some((a) => a.name === quick.action) && actionAllowed(quick.action, this.gameMode, this.edition)))) {
+      this.memory.addMessage(from, text);
+      if (quick.reply) { this.say(quick.reply); this.memory.addMessage(this.profile.name, quick.reply); return; }
+      if (this.busy) { this.interrupted = true; try { this.bot?.pathfinder?.stop(); this.bot?.collectBlock?.cancelTask(); } catch { /* */ } }
+      this.queue.push({ from, text, quick });
+      this.pump();
+      return;
+    }
     // новое сообщение прерывает текущую цепочку — LLM увидит активный план и решит, продолжать ли
     if (this.busy) { this.interrupted = true; try { this.bot?.pathfinder?.stop(); this.bot?.collectBlock?.cancelTask(); } catch { /* */ } }
     this.queue.push({ from, text });
@@ -316,7 +328,8 @@ export class Pal extends EventEmitter {
     this.busy = true;
     this.emit('status');
     try {
-      await this.think(next.from, next.text);
+      if (next.quick) await this.runQuick(next.quick);
+      else await this.think(next.from, next.text);
     } catch (e) {
       this.log('error', `Мозг: ${e.message}`);
       // о закончившемся лимите уже предупредили спамом в чат — не дублируем
@@ -390,6 +403,19 @@ export class Pal extends EventEmitter {
     this.memory.extract(this.profile.name, provider)
       .then((saved) => saved.length && this.log('memory', `Запомнил: ${saved.map((s) => s.content).join('; ')}`))
       .catch((e) => this.log('error', `memory: ${e.message}`));
+  }
+
+  /** Выполнить быструю команду без нейросети. */
+  async runQuick({ action, args }) {
+    this.interrupted = false;
+    this.currentAction = action;
+    this.emit('status');
+    this.log('action', `${action}(${JSON.stringify(args)}) [быстрая команда]`);
+    const r = await runAction(this, action, args);
+    this.log(r.ok ? 'result' : 'action_error', r.result.slice(0, 500));
+    const reply = r.result.replace(/\s+/g, ' ').slice(0, 200);
+    this.say(reply);
+    this.memory.addMessage('_actions', `${action} → ${r.ok ? 'ok' : 'ошибка'}: ${r.result.slice(0, 120)}`);
   }
 
   // ------------------------------------------------------------------ для UI

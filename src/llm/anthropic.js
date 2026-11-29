@@ -38,12 +38,23 @@ export class AnthropicProvider {
   }
 
   async chat({ system, messages, tools = [], maxTokens = 16000 }) {
+    // Кэш промпта: системный промпт и инструменты одинаковы в каждом запросе, а внутри одного хода растёт только хвост
+    // переписки — помечаем эти границы, и повторная часть стоит ~10% цены и обрабатывается быстрее.
+    const cache = { type: 'ephemeral' };
+    const msgs = this.toMessages(messages);
+    const last = msgs[msgs.length - 1];
+    if (last && Array.isArray(last.content) && last.role === 'user') {
+      const i = last.content.length - 1;
+      if (['text', 'tool_result'].includes(last.content[i]?.type)) last.content[i] = { ...last.content[i], cache_control: cache };
+    }
+    const toolDefs = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+    if (toolDefs.length) toolDefs[toolDefs.length - 1].cache_control = cache;
     const params = {
       model: this.cfg.model,
       max_tokens: maxTokens,
-      system,
-      messages: this.toMessages(messages),
-      ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
+      system: system ? [{ type: 'text', text: system, cache_control: cache }] : undefined,
+      messages: msgs,
+      ...(toolDefs.length ? { tools: toolDefs } : {}),
       ...(this.cfg.effort ? { output_config: { effort: this.cfg.effort } } : {}),
     };
 

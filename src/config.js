@@ -55,6 +55,7 @@ function defaults() {
       memoryExtraction: true,  // авто-извлечение фактов из разговора
       historyLength: 20,       // сколько последних реплик держать в краткосрочной памяти
       language: 'ru',
+      quickCommands: true,     // частые фразы («иди сюда», «за мной», «убей зомби», «поешь») — без нейросети, бесплатно и мгновенно
       buildMode: 'layers',     // layers = послойно руками, как игрок; commands = быстро командами /fill /setblock (нужны читы/оператор)
     },
     limits: {

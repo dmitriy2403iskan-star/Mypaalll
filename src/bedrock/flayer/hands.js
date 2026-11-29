@@ -165,8 +165,8 @@ export class Hands {
 
   inReach(pos, reach = 5) { return this.eye().distanceTo(new Vec3(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)) <= reach; }
 
-  swing() {
-    try { this.body.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.body.runtimeId, data: 0, swing_source: 'build' }); } catch { /* */ }
+  swing(source = 'build') {
+    try { this.body.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.body.runtimeId, data: 0, swing_source: source }); } catch { /* */ }
   }
 
   /** Сетевой id блока (обратное отображение для транзакций). */
@@ -317,7 +317,7 @@ export class Hands {
   attack(entity) {
     const pos = entity.position;
     this.movement.lookAt({ x: pos.x, y: pos.y + 0.9, z: pos.z });
-    this.swing();
+    this.swing('attack');
     const e = this.eye();
     const data = {
       entity_runtime_id: entity.id, action_type: 'attack', hotbar_slot: this.inv.selected, hand: 'main_hand',

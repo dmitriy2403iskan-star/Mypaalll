@@ -191,6 +191,31 @@ export class Movement {
     this.fake.entity.pitch = Math.atan2(dy, Math.hypot(dx, dz));
   }
 
+  /**
+   * Анти-зависание: каждые 2.5 с смотрим, сдвинулись ли. Нет — прыжок и шаг вбок + новый путь;
+   * 4 раза подряд (~10 с) без прогресса — goto завершается ошибкой «застрял», а не висит до таймаута.
+   */
+  unstick(pos) {
+    const now = Date.now();
+    const p = this.progress;
+    if (!p || p.goal !== (this.goal || this.follow)) { this.progress = { goal: this.goal || this.follow, at: now, x: pos.x, y: pos.y, z: pos.z, n: 0 }; return false; }
+    if (p.wiggleUntil > now) { this.controls.jump = true; this.controls[p.side] = true; }
+    if (now - p.at < 2500) return false;
+    const moved = Math.hypot(pos.x - p.x, pos.y - p.y, pos.z - p.z);
+    p.n = moved < 0.5 ? p.n + 1 : 0;
+    Object.assign(p, { at: now, x: pos.x, y: pos.y, z: pos.z });
+    if (!p.n) return false;
+    if (p.n >= 4 && this.goal && !this.follow) {
+      const failed = this.goal; this.goal = null; this.path = []; this.progress = null;
+      failed.reject?.(new Error('Застрял — не могу пройти'));
+      return true;
+    }
+    p.side = p.n % 2 ? 'left' : 'right';
+    p.wiggleUntil = now + 600;
+    this.path = []; this.repathAt = 0;
+    return false;
+  }
+
   clearControls() { for (const k of Object.keys(this.controls)) this.controls[k] = false; }
 
   setGoal(goal) {
@@ -248,6 +273,7 @@ export class Movement {
     const aim = next ? { x: next.x + 0.5, y: next.y, z: next.z + 0.5 } : g;
     this.lookAt({ x: aim.x, y: pos.y + EYE, z: aim.z });
     this.controls.forward = true;
+    if (this.unstick(pos)) return;
     this.controls.sprint = Math.hypot(aim.x - pos.x, aim.z - pos.z) > 4;
     // прыжок: ступенька, упёрлись в стену или плывём (держимся на поверхности)
     if ((next && next.y > Math.floor(pos.y)) || this.fake.entity.isCollidedHorizontally || this.fake.entity.isInWater) this.controls.jump = true;

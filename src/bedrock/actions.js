@@ -9,7 +9,7 @@ import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
 import { getCreative, findBlocksNear as findNear } from './handsActions.js';
 import { roomsPlan, roomBoxes, describeBuilding, findRoom, roomDemolition, itemName, floorTitle } from '../building/rooms.js';
-import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight } from './handsActions.js';
+import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight, harvestCrops } from './handsActions.js';
 
 // Bedrock: ladder facing_direction 2=north 3=south 4=west 5=east (куда «смотрит» лестница)
 const LADDER_FACING = { '-1,0,0': 5, '1,0,0': 4, '0,0,-1': 3, '0,0,1': 2 };
@@ -569,6 +569,12 @@ export default [
       required: ['type'],
     },
     async run(pal, args) { return build(pal, simple(args.type, args), args, 'Постройка'); },
+  },
+  {
+    name: 'harvest_crops',
+    description: 'Собрать зрелый урожай рядом (пшеница, морковь, картофель, свёкла), сразу посадить заново и подобрать всё. «Собери урожай», «убери грядки».',
+    parameters: { type: 'object', properties: { radius: { type: 'number', description: 'по умолчанию 16' } } },
+    async run(pal, { radius }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return harvestCrops(pal, Math.min(32, radius || 16)); },
   },
   {
     name: 'design_build',
