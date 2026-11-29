@@ -3,6 +3,7 @@ import { ActionError, Vec3, isAir, placeAt, sleep } from './util.js';
 import { buildMode, javaCommands } from '../building/commands.js';
 import { house, simple, custom } from '../building/blueprints.js';
 import { resolveOrigin, analyze, execute, fmt } from '../building/executor.js';
+import { loadBlueprint, listBlueprints, toPlan } from '../building/library.js';
 import { designFor, designReport, DESIGN_PARAMS, DESIGN_DESCRIPTION } from '../building/design.js';
 
 const POS = {
@@ -79,6 +80,25 @@ export default [
       const report = designReport(d, { withViews: args.dry_run });
       const res = await run(pal, d.plan, args, 'Постройка');
       return `${report}\n${res}`;
+    },
+  },
+  {
+    name: 'build_saved',
+    description: 'Построить сохранённую постройку из библиотеки приложения (её сделали в любом ИИ и загрузили во вкладке «Постройки»). Бесплатно: без проектирования. name — название (можно часть).',
+    parameters: { type: 'object', properties: { name: { type: 'string' }, remember_as: { type: 'string' }, ...POS }, required: ['name'] },
+    async run(pal, args) {
+      const bp = loadBlueprint(args.name);
+      if (!bp) throw new ActionError(`Нет постройки «${args.name}» в библиотеке. Есть: ${listBlueprints().map((b) => b.name).join(', ') || 'пусто'}.`);
+      return run(pal, toPlan(bp), args, `«${bp.name}»`);
+    },
+  },
+  {
+    name: 'list_saved_builds',
+    description: 'Список построек в библиотеке приложения (загруженных из любого ИИ).',
+    parameters: { type: 'object', properties: {} },
+    async run() {
+      const all = listBlueprints();
+      return all.length ? all.map((b) => `${b.name}${b.size ? ` (${b.size.w}x${b.size.l}x${b.size.h})` : ''}${b.description ? ` — ${b.description}` : ''}`).join('; ') : 'Библиотека пуста. Загрузить постройку можно в приложении, вкладка «Постройки».';
     },
   },
   {

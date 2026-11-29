@@ -43,3 +43,25 @@ test('Сторож: короткие действия ограничены, до
   assert.equal(actionTimeout('design_build'), 15 * 60_000);
   assert.equal(actionTimeout('collect_blocks'), 15 * 60_000);
 });
+
+test('Библиотека: ответ любого ИИ во всех форматах → постройка по имени', async () => {
+  const { importBlueprint, saveBlueprint, listBlueprints, loadBlueprint, removeBlueprint, importPrompt, toPlan } = await import('../src/building/library.js');
+  assert.match(importPrompt('мельница'), /мельница[\s\S]*"parts"/);
+  // ответ ИИ с текстом вокруг JSON
+  const answer = 'Конечно! Вот проект:\n```json\n{"format":"mypal-build","name":"Мельница","parts":[{"type":"cylinder","center":[4,4],"y":0,"height":8,"radius":3,"block":"oak_planks"},{"type":"cone","center":[4,4],"y":8,"radius":4,"block":"spruce_planks"}]}\n```\nУдачи!';
+  const p = importBlueprint(answer);
+  assert.equal(p.name, 'Мельница'); assert.equal(p.format, 'parts'); assert.ok(p.blocks > 50);
+  assert.equal(importBlueprint({ name: 'Стенка', legend: { S: 'stone' }, layers: [['SSS'], ['SSS']] }).blocks, 6);
+  assert.equal(importBlueprint([[0, 0, 0, 'stone'], [1, 0, 0, 'stone'], [0, 1, 0, 'stone'], [1, 1, 0, 'stone'], [2, 0, 0, 'stone'], [2, 1, 0, 'stone'], [3, 0, 0, 'stone'], [3, 1, 0, 'stone'], [4, 0, 0, 'stone'], [4, 1, 0, 'stone'], [5, 0, 0, 'stone'], [5, 1, 0, 'stone']], { nameHint: 'ряд' }).format, 'blocks');
+  assert.throws(() => importBlueprint('просто текст'), /JSON/);
+  assert.throws(() => importBlueprint({ parts: [{ type: 'laser' }] }), /Неизвестные детали/);
+
+  saveBlueprint(answer);
+  assert.deepEqual(listBlueprints().map((b) => b.name), ['Мельница']);
+  assert.ok(toPlan(loadBlueprint('мельн')).ops.length > 50);
+  assert.equal(loadBlueprint('мельн', { exact: true }), null);
+  assert.deepEqual(quickCommand('построй мельницу', 'S', pal), null); // «мельницу» ≠ «мельница» — решит нейросеть
+  assert.deepEqual(quickCommand('построй мельница', 'S', pal), { action: 'build_saved', args: { name: 'Мельница' } });
+  assert.ok(removeBlueprint('Мельница'));
+  assert.deepEqual(listBlueprints(), []);
+});

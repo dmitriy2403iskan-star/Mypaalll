@@ -30,7 +30,7 @@ export const MODES = {
     prompt: `Режим: ПРИКЛЮЧЕНИЕ. Ломать и ставить блоки нельзя (кроме разрешённых картой).
 - Не пытайся строить и копать — честно скажи, что в этом режиме нельзя.
 - Можно: ходить, следовать, охранять, сражаться, торговать предметами, крафтить из того, что есть, пользоваться сундуками.`,
-    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'design_build', 'harvest_crops', 'get_item'],
+    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'design_build', 'build_saved', 'harvest_crops', 'get_item'],
     reflex: { eat: true, flee: true, defend: true },
     freeBlocks: false,
   },
@@ -40,7 +40,7 @@ export const MODES = {
     prompt: `Режим: НАБЛЮДАТЕЛЬ. Нельзя взаимодействовать с миром: ни блоков, ни предметов, ни боя.
 - Можно только перемещаться (сквозь стены), следовать за игроком, осматриваться и разговаривать.
 - На просьбы что-то сделать отвечай, что нужно переключить тебя в выживание или креатив (/gamemode).`,
-    allowedOnly: ['go_to_player', 'follow_player', 'stop', 'go_to_coords', 'go_to_location', 'save_location', 'explore', 'inspect_surroundings', 'find_block', 'get_recipe', 'list_variants', 'remember', 'wait'],
+    allowedOnly: ['go_to_player', 'follow_player', 'stop', 'go_to_coords', 'go_to_location', 'save_location', 'explore', 'inspect_surroundings', 'find_block', 'get_recipe', 'list_variants', 'remember', 'wait', 'list_saved_builds'],
     reflex: { eat: false, flee: false, defend: false },
     freeBlocks: false,
   },

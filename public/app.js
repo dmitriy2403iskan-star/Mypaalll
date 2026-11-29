@@ -24,7 +24,7 @@ function showTab(name) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
   pref.set('tab', name);
-  ({ memory: loadMemory, tasks: loadTasks, settings: loadSettings, chat: loadChat, tutor: loadTutor })[name]?.();
+  ({ memory: loadMemory, tasks: loadTasks, settings: loadSettings, chat: loadChat, tutor: loadTutor, builds: loadBuilds })[name]?.();
 }
 $$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -415,3 +415,50 @@ loadUsage();
 await loadVersions();
 // при первом запуске сразу показываем, как подключить pal'а к игре
 showTab(pref.get('tab', 'tutor'));
+
+// ------------------------------------------------------------- постройки из любого ИИ
+async function bpPromptText() {
+  const r = await api(`/api/blueprints/prompt?request=${encodeURIComponent($('#bpRequest').value.trim() || '…')}`);
+  $('#bpPrompt').value = r.prompt;
+  return r.prompt;
+}
+$('#bpCopy').addEventListener('click', async () => {
+  try {
+    const text = await bpPromptText();
+    try { await navigator.clipboard.writeText(text); $('#bpCopy').textContent = 'Скопировано ✓'; } catch { $('#bpPrompt').hidden = false; $('#bpPrompt').select(); document.execCommand?.('copy'); }
+    setTimeout(() => { $('#bpCopy').textContent = 'Скопировать промпт'; }, 2000);
+  } catch (e) { toast(e); }
+});
+$('#bpShowPrompt').addEventListener('click', async () => { await bpPromptText().catch(toast); $('#bpPrompt').hidden = !$('#bpPrompt').hidden; });
+$('#bpFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $('#bpText').value = await f.text();
+  if (!$('#bpName').value) $('#bpName').value = f.name.replace(/\.(json|txt)$/i, '');
+});
+function bpShow(r, saved) {
+  $('#bpResult').textContent = `${saved ? '✓ Сохранено: ' : 'Проект: '}${r.name} — ${r.size.w}x${r.size.l}, высота ${r.size.h}, блоков ${r.blocks} (формат ${r.format})
+Материалы: ${Object.entries(r.materials).map(([k, v]) => `${k}×${v}`).join(', ')}
+${r.warnings.length ? `Замечания: ${r.warnings.join(' ')}\n` : ''}
+${r.preview}`;
+}
+const bpBody = () => ({ text: $('#bpText').value, name: $('#bpName').value.trim() || undefined });
+$('#bpPreview').addEventListener('click', async () => {
+  try { bpShow(await api('/api/blueprints/preview', { body: bpBody() })); } catch (e) { $('#bpResult').textContent = `✕ ${e.message}`; }
+});
+$('#bpSave').addEventListener('click', async () => {
+  try { bpShow(await api('/api/blueprints', { body: bpBody() }), true); loadBuilds(); } catch (e) { $('#bpResult').textContent = `✕ ${e.message}`; }
+});
+async function loadBuilds() {
+  const list = await api('/api/blueprints').catch(() => []);
+  $('#bpList').innerHTML = list.length ? list.map((b) => `<div class="item"><div><b>${esc(b.name)}</b> ${b.size ? `— ${b.size.w}x${b.size.l}x${b.size.h}, блоков ${b.blocks}` : `<span class="hint">ошибка: ${esc(b.error)}</span>`}
+    ${b.description ? `<div class="hint">${esc(b.description)}</div>` : ''}</div>
+    <div class="row"><button type="button" class="secondary" data-bpview="${esc(b.name)}">Вид</button><button type="button" class="secondary" data-bpdel="${esc(b.name)}">Удалить</button></div></div>`).join('')
+    : '<p class="hint">Пока пусто.</p>';
+  state.builds = list;
+}
+$('#bpList').addEventListener('click', async (e) => {
+  const view = e.target.dataset.bpview; const del = e.target.dataset.bpdel;
+  if (view) { const b = (state.builds || []).find((x) => x.name === view); if (b) bpShow(b); }
+  if (del && confirm(`Удалить «${del}»?`)) { await api(`/api/blueprints/${encodeURIComponent(del)}`, { method: 'DELETE' }).catch(toast); loadBuilds(); }
+});

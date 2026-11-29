@@ -11,10 +11,11 @@ import { testProvider } from '../llm/router.js';
 import { ACTIONS, runAction } from '../actions/index.js';
 import { usage } from '../llm/usage.js';
 import { supportedVersions } from '../versions.js';
+import { importPrompt, importBlueprint, saveBlueprint, listBlueprints, removeBlueprint, summary } from '../building/library.js';
 
 export function startServer({ port = 3000, host = '127.0.0.1' } = {}) {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
   app.use(express.urlencoded({ extended: false }));
 
   // Пароль панели (обязателен, если панель открыта в сеть: HOST=0.0.0.0, чтобы зайти с телефона)
@@ -95,6 +96,13 @@ export function startServer({ port = 3000, host = '127.0.0.1' } = {}) {
 
   // ---------- поддерживаемые версии Minecraft ----------
   app.get('/api/versions', wrap(() => supportedVersions()));
+
+  // библиотека построек из любого ИИ
+  app.get('/api/blueprints', wrap(() => listBlueprints()));
+  app.get('/api/blueprints/prompt', wrap((req) => ({ prompt: importPrompt(req.query.request || '…') })));
+  app.post('/api/blueprints/preview', wrap((req) => summary(importBlueprint(req.body.text ?? req.body, { nameHint: req.body.name }))));
+  app.post('/api/blueprints', wrap((req) => saveBlueprint(req.body.text ?? req.body, { nameHint: req.body.name })));
+  app.delete('/api/blueprints/:name', wrap((req) => ({ ok: removeBlueprint(req.params.name) })));
 
   // ---------- лимиты и расход ----------
   app.get('/api/usage', wrap(() => usage.summary()));

@@ -22,6 +22,7 @@
       <button data-tab="pals">Pals</button>
       <button data-tab="memory">Память</button>
       <button data-tab="tasks">Задачи</button>
+      <button data-tab="builds">Постройки</button>
       <button data-tab="settings">Настройки</button>
     </nav>
     <div id="conn" class="pill">●</div>
@@ -113,6 +114,37 @@
     <section id="tab-tasks" class="tab">
       <div class="row"><label>Pal <select id="taskPal" class="palSelect"></select></label></div>
       <div id="taskList" class="list"></div>
+    </section>
+
+    <!-- ПОСТРОЙКИ из любого ИИ -->
+    <section id="tab-builds" class="tab">
+      <div class="card">
+        <h3>1. Промпт для любого ИИ</h3>
+        <p class="hint">Опиши постройку, скопируй промпт и вставь его в ChatGPT, Claude, Gemini, DeepSeek или любой другой ИИ. Он ответит JSON-проектом.</p>
+        <label>Что построить <input id="bpRequest" placeholder="например: ветряная мельница с каменным основанием"></label>
+        <div class="row">
+          <button type="button" id="bpCopy">Скопировать промпт</button>
+          <button type="button" class="secondary" id="bpShowPrompt">Показать промпт</button>
+        </div>
+        <textarea id="bpPrompt" rows="10" readonly hidden></textarea>
+      </div>
+      <div class="card">
+        <h3>2. Загрузить ответ ИИ</h3>
+        <p class="hint">Вставь ответ целиком (лишний текст вокруг JSON не мешает) или выбери файл .json / .txt. Форматы: «parts» (детали), «layers» (слои), «blocks» (список блоков).</p>
+        <label>Название (если в JSON нет) <input id="bpName"></label>
+        <textarea id="bpText" rows="10" placeholder='{"format":"mypal-build","name":"Мельница","parts":[...]}'></textarea>
+        <div class="row">
+          <input type="file" id="bpFile" accept=".json,.txt,application/json,text/plain">
+          <button type="button" class="secondary" id="bpPreview">Проверить</button>
+          <button type="button" id="bpSave">Сохранить в библиотеку</button>
+        </div>
+        <pre id="bpResult" class="log"></pre>
+      </div>
+      <div class="card">
+        <h3>3. Библиотека</h3>
+        <p class="hint">В игре скажи боту «построй &lt;название&gt;» — строит бесплатно, без запросов к нейросети. Режим (послойно/командами) — из настроек.</p>
+        <div id="bpList" class="list"></div>
+      </div>
     </section>
 
     <!-- НАСТРОЙКИ -->

@@ -4,6 +4,7 @@ import { ActionError } from '../actions/util.js';
 import { house, simple, custom, billOfMaterials } from '../building/blueprints.js';
 import { fmt } from '../building/executor.js';
 import { buildMode } from '../building/commands.js';
+import { loadBlueprint, listBlueprints, toPlan } from '../building/library.js';
 import { designFor, designReport, DESIGN_PARAMS, DESIGN_DESCRIPTION } from '../building/design.js';
 import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
@@ -575,6 +576,25 @@ export default [
     description: 'Собрать зрелый урожай рядом (пшеница, морковь, картофель, свёкла), сразу посадить заново и подобрать всё. «Собери урожай», «убери грядки».',
     parameters: { type: 'object', properties: { radius: { type: 'number', description: 'по умолчанию 16' } } },
     async run(pal, { radius }) { if (!handsReady(pal)) throw new ActionError(notReady(pal)); return harvestCrops(pal, Math.min(32, radius || 16)); },
+  },
+  {
+    name: 'build_saved',
+    description: 'Построить сохранённую постройку из библиотеки приложения (её сделали в любом ИИ и загрузили во вкладке «Постройки»). Бесплатно: без проектирования. name — название (можно часть).',
+    parameters: { type: 'object', properties: { name: { type: 'string' }, ...BUILD_POS }, required: ['name'] },
+    async run(pal, args) {
+      const bp = loadBlueprint(args.name);
+      if (!bp) throw new ActionError(`Нет постройки «${args.name}» в библиотеке. Есть: ${listBlueprints().map((b) => b.name).join(', ') || 'пусто'}.`);
+      return build(pal, toPlan(bp), args, `«${bp.name}»`);
+    },
+  },
+  {
+    name: 'list_saved_builds',
+    description: 'Список построек в библиотеке приложения (загруженных из любого ИИ).',
+    parameters: { type: 'object', properties: {} },
+    async run() {
+      const all = listBlueprints();
+      return all.length ? all.map((b) => `${b.name}${b.size ? ` (${b.size.w}x${b.size.l}x${b.size.h})` : ''}`).join('; ') : 'Библиотека пуста. Загрузить постройку можно в приложении, вкладка «Постройки».';
+    },
   },
   {
     name: 'design_build',

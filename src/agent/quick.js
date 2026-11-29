@@ -1,3 +1,4 @@
+import { loadBlueprint } from '../building/library.js';
 // Быстрые команды без нейросети: частые фразы («иди сюда», «за мной», «убей зомби», «поешь»…) разбираются кодом.
 // Ноль токенов и мгновенный ответ — нейросеть зовём только для того, что правда требует подумать.
 
@@ -37,6 +38,9 @@ export function quickCommand(text, from, pal) {
     const m = t.match(re);
     if (m) { const r = make(from, m, pal); if (r) return r; }
   }
+  // «построй мельницу» — если такая постройка есть в библиотеке, строим её без нейросети
+  const b = t.match(/^(построй|постройте|поставь|собери)\s+(.+)$/);
+  if (b) { try { const bp = loadBlueprint(b[2], { exact: true }); if (bp) return { action: 'build_saved', args: { name: bp.name } }; } catch { /* битый файл — пусть решает нейросеть */ } }
   const s = pal?.snapshot?.();
   if (s && /^(что у тебя есть|что в инвентаре|инвентарь|покажи инвентарь|что у тебя)$/.test(t)) {
     const inv = Object.entries(s.inventory || {});

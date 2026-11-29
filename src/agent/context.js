@@ -2,6 +2,7 @@
 // Полный снимок мира дорогой и шумный — отправляем только релевантное.
 
 import { buildMode } from '../building/commands.js';
+import { listBlueprints } from '../building/library.js';
 import { modePrompt } from './modes.js';
 
 const INTENTS = {
@@ -38,6 +39,10 @@ export function buildContext(pal, message = '') {
   lines.push(buildMode() === 'commands'
     ? 'Режим стройки (настройка приложения): БЫСТРО КОМАНДАМИ — материалы не нужны, не собирай их, сразу строй (dry_run не обязателен).\n'
     : 'Режим стройки (настройка приложения): ПОСЛОЙНО руками, как игрок.\n');
+  if (intents.includes('build')) {
+    const saved = listBlueprints().filter((b) => !b.error).map((b) => b.name);
+    if (saved.length) lines.push(`Библиотека построек (build_saved, бесплатно): ${saved.slice(0, 30).join(', ')}. Если просят одну из них — строй её, не проектируй заново.\n`);
+  }
 
   const inv = Object.entries(s.inventory);
   lines.push(`Инвентарь: ${inv.length ? inv.map(([k, v]) => `${k}×${v}`).join(', ') : 'пусто'}`);
