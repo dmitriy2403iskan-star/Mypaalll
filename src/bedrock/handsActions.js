@@ -85,8 +85,11 @@ export async function tunnelTo(pal, target) {
   const body = pal.bot;
   const danger = (x, y, z) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
     .some(([a, b, c]) => /lava/.test(body.blockAt(x + a, y + b, z + c)?.name || ''));
+  const open = (x, y, z) => { const b = body.blockAt(x, y, z); return !b || AIR.test(b.name) || !b.solid; };
+  // цель открыта с какой-то стороны — иначе выпавшее окажется в закрытой полости и его не подобрать
+  const exposed = () => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([a, b, c]) => open(target.x + a, target.y + b, target.z + c));
   for (let step = 0; step < 64 && !pal.interrupted; step++) {
-    if (body.hands.inReach(target, 4.5)) return true;
+    if (body.hands.inReach(target, 4.5) && exposed()) return true;
     const p = body.movement.position;
     const fx = Math.floor(p.x); const fy = Math.floor(p.y); const fz = Math.floor(p.z);
     const dx = target.x - fx; const dy = target.y - fy; const dz = target.z - fz;
@@ -109,7 +112,7 @@ export async function tunnelTo(pal, target) {
     }
     await body.goto({ x: next.x + 0.5, y: next.y, z: next.z + 0.5 }, 0.6, 6000).catch(() => {});
   }
-  return body.hands.inReach(target, 4.5);
+  return body.hands.inReach(target, 4.5) && exposed();
 }
 
 /** Какой инструмент нужен блоку: по материалу из данных игры и по имени (руда, камень, земля, брёвна…). */
@@ -173,7 +176,7 @@ export async function collectBlocks(pal, blockName, count) {
     if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false })[0];
     if (!target) { lastError = `рядом нет «${blockName}» (искал в радиусе 24 и вглубь)`; break; }
     try {
-      if (!target.exposed && !body.hands.inReach(target, 4.5)) await tunnelTo(pal, target);
+      if (!target.exposed) await tunnelTo(pal, target);
       await approach(pal, target);
       await equipBestTool(body, target.name);
       const ok = await body.dig(target);
