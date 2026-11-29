@@ -291,6 +291,13 @@ try {
     J.lastViolation = alex.lastViolation;
     await alex.inventory.resync();
     J.stone = alex.inventory.count('stone');
+    // креатив: взять предмет из меню креатива без команд
+    await alex.command('gamemode creative Alex', 6000);
+    for (let k = 0; k < 10 && alex.gameMode !== 'creative'; k++) await sleep(300);
+    const glass0 = alex.inventory.count('glass');
+    await step('creative', async () => `${await H.getCreative(pal, 'glass', 10)} шт., меню креатива: ${alex.crafting.creative.size}`);
+    await alex.inventory.resync();
+    J.glassGot = alex.inventory.count('glass') - glass0;
     log('как в Java:', JSON.stringify(J));
     log('пакеты инвентаря Alex:', invPk.Alex.join(' '));
     log('пакеты инвентаря Steve:', invPk.Steve.join(' '));
@@ -317,6 +324,7 @@ try {
   const javaChecks = !results.nativeReady ? {} : {
     eat: J.foodAfter > J.foodBefore, equip: /Экипировал/.test(J.equip || ''), give: J.steveGotBread >= 1,
     store: J.dirtStored >= 3, take: J.dirtBack >= 2, attack: /Победил/.test(J.attack || ''), smelt: J.stone >= 1,
+    creative: J.glassGot >= 10,
   };
   // известное ограничение: BDS 1.16 не открывает печь по клику (сундук и верстак открываются) — не валим прогон, но печатаем
   if (/^1\.16/.test(version) && javaChecks.smelt === false) { results.knownLimitation = 'печь на 1.16 не открывается'; delete javaChecks.smelt; }

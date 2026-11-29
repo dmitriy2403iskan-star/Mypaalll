@@ -113,6 +113,12 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
   const bill = billOfMaterials(todo.filter((o) => o.block));
   const missing = {};
   for (const [item, n] of Object.entries(bill)) { const have = body.inventory.count(item); if (have < n) missing[item] = n - have; }
+  // креатив без команд: недостающие блоки берём из меню креатива
+  if (!dryRun && body.gameMode === 'creative' && Object.keys(missing).length && body.crafting?.creative?.size) {
+    for (const [item, n] of Object.entries(missing)) {
+      try { await getCreative(pal, item, n); delete missing[item]; } catch { /* останется в «не хватает» */ }
+    }
+  }
   if (dryRun) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Нужно: ${fmt(bill)}. ${Object.keys(missing).length ? `Не хватает: ${fmt(missing)} — добудь или скрафти.` : 'Всего хватает.'} Строю руками.`;
   if (Object.keys(missing).length) throw new ActionError(`Не хватает материалов: ${fmt(missing)}. Нужно всего: ${fmt(bill)}.`);
   let dug = 0; let placed = 0; const failed = [];
@@ -247,6 +253,26 @@ export async function holdItem(body, name) {
 async function equipWeapon(body) {
   for (const w of WEAPON_ORDER) if (body.inventory.count(w)) { await holdItem(body, w); return w; }
   return null;
+}
+
+/** Креатив: взять предметы из меню креатива (без команд). Возвращает, сколько взято. */
+export async function getCreative(pal, item, count = 1) {
+  const body = pal.bot; const cr = body.crafting;
+  const name = String(item).replace(/^minecraft:/, '');
+  if (body.gameMode !== 'creative') throw new ActionError('Брать из меню креатива можно только в креативе.');
+  if (!cr.creative.size) throw new ActionError('Мир не прислал меню креатива.');
+  if (!cr.creative.has(name)) {
+    const like = [...cr.creative.keys()].filter((n) => n.includes(name) || name.includes(n)).slice(0, 8);
+    throw new ActionError(`В меню креатива нет «${name}».${like.length ? ` Похожие: ${like.join(', ')}` : ''}`);
+  }
+  let left = Math.min(Math.max(1, Math.round(count)), 64 * 36); let got = 0;
+  while (left > 0) {
+    const n = Math.min(64, left);
+    const r = await cr.takeCreative(name, n);
+    if (!r.ok) { if (!got) throw new ActionError(`Не получилось взять ${name}: ${r.error}`); break; }
+    got += n; left -= n;
+  }
+  return got;
 }
 
 /** Найти существо по имени/типу или 'hostile'. */

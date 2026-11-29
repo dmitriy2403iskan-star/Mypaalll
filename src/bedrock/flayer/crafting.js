@@ -60,6 +60,14 @@ export class Crafting {
     this.window = null; // открытый контейнер (верстак)
     const c = body.client;
     c.on('crafting_data', (p) => { try { this.onCraftingData(p); } catch (e) { body.emit('flayerError', e); } });
+    // меню креатива: имя предмета → номер в меню (берём предметы без команд, как игрок)
+    this.creative = new Map();
+    c.on('creative_content', (p) => {
+      for (const it of p.items || []) {
+        const name = body.inventory?.nameOf(it.item);
+        if (name && !this.creative.has(name)) this.creative.set(name, { entryId: it.entry_id, item: it.item });
+      }
+    });
     c.on('item_stack_response', (p) => {
       for (const r of p.responses || []) {
         const w = this.waiters.get(r.request_id);
@@ -411,6 +419,25 @@ export class Crafting {
     if (this.types.packet_interact[1].some((f) => f.name === 'has_position')) data.has_position = false;
     try { this.body.client.queue('interact', data); this.inventoryOpened = true; } catch { return false; }
     return opened;
+  }
+
+  /** Креатив: взять n предметов из меню креатива в инвентарь (craft_creative → забрать из выхода). */
+  async takeCreative(name, n) {
+    const entry = this.creative.get(name);
+    if (!entry) return { ok: false, error: `в меню креатива нет «${name}»` };
+    const item = { ...entry.item, count: n };
+    const dest = this.destSlot(item, n);
+    if (dest < 0) return { ok: false, error: 'инвентарь полон' };
+    const inv = this.body.inventory;
+    const id = this.requestId;
+    const actions = [this.action('craft_creative', { item_id: entry.entryId, times: 1 })];
+    const rd = this.resultsAction({ output: [item] }, 1); if (rd) actions.push(rd);
+    actions.push(this.action('place', { count: n, source: this.slotInfo('creative_output', CREATED_OUTPUT_SLOT, id), destination: this.slotInfo(this.invSlotType(dest, this.goodStyle || 'split'), dest, inv.slots[dest]?.stack_id ?? 0) }));
+    const resp = await this.send(actions);
+    if (resp.status !== 'ok') return { ok: false, error: `сервер отклонил (${resp.status})` };
+    this.addOutput(dest, entry.item, n);
+    this.applyResponse(resp);
+    return { ok: true, slot: dest };
   }
 
   /** Переложить предмет из рюкзака в свободный слот хотбара (как перетаскивание мышью). */

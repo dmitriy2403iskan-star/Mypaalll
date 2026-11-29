@@ -5,6 +5,7 @@ import { house, simple, custom, billOfMaterials } from '../building/blueprints.j
 import { fmt } from '../building/executor.js';
 import { blockArg, execAt, resolveBlock, nameArg } from './blocks.js';
 import { isHostileType as isHostileT } from './flayer/entities.js';
+import { getCreative } from './handsActions.js';
 import { handsReady, collectBlocks, placeOne, breakOne, buildByHands, craftItem, attackTarget, eatBest, giveTo, equipItem, sleepInBed, storeInChest, takeFromChest, smeltItem, pickupItems, findEntity, fight } from './handsActions.js';
 
 // Bedrock: ladder facing_direction 2=north 3=south 4=west 5=east (куда «смотрит» лестница)
@@ -76,10 +77,15 @@ async function build(pal, plan, args, title) {
   if (pal.gameMode !== 'creative' && handsReady(pal) && args.use_commands !== true) {
     return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
   }
+  // креатив без читов или без прав оператора: команды не сработают (а ответа может не быть) — сразу руками из креатива
+  const canCommand = pal.bot.commandsEnabled !== false && (!pal.bot.permissions || pal.bot.permissions.level === 'operator');
+  if (!canCommand && handsReady(pal) && args.use_commands !== true) return buildByHands(pal, plan, origin, title, { dryRun: args.dry_run });
   const cmds = opsToCommands(origin, plan.ops, pal.bot.version);
   const bill = billOfMaterials(plan.ops);
   if (args.dry_run) return `${title}: ${plan.summary}. Угол ${origin.x} ${origin.y} ${origin.z}. Блоков: ${fmt(bill)}. Команд: ${cmds.length}. (Bedrock: строю командами, материалы не тратятся.)`;
   const r = await runCommands(pal, cmds);
+  // команд нет (мир без читов/бот не оператор) — строим руками, блоки берём из меню креатива
+  if (!r.ok && handsReady(pal)) return buildByHands(pal, plan, origin, title);
   if (!r.ok) throw new ActionError(`Команды не сработали (нужны читы и права оператора): ${r.errors.slice(0, 2).join('; ')}`);
   pal.memory.add('episodic', `Построил ${plan.summary} в ${origin.x} ${origin.y} ${origin.z}`, 3);
   if (args.remember_as) pal.memory.saveLocation(args.remember_as, { x: origin.x + Math.floor(plan.size.w / 2), y: origin.y + 1, z: origin.z - 1 }, pal.bot.dimension);
@@ -295,6 +301,12 @@ export default [
         return `Отдал ${n} ${name} игроку ${player}.`;
       }
       if (pal.gameMode !== 'creative') throw new ActionError(`Нет ${name} в инвентаре — сначала добудь или скрафти.`);
+      // креатив: взять из меню креатива и бросить игроку (без команд)
+      if (handsReady(pal) && pal.bot.crafting?.creative?.has(name)) {
+        await getCreative(pal, name, count);
+        const n = await giveTo(pal, player, name, count);
+        return `Взял из креатива и отдал ${n} ${name} игроку ${player}.`;
+      }
       const b = resolveBlock(item, pal.bot.version);
       const r = await pal.bot.command(`give ${q(player)} ${b.id} ${Math.min(Math.max(1, count), 64 * 36)}${b.data ? ` ${b.data}` : ''}`);
       if (!r.success) throw new ActionError(`Не вышло: ${r.output}`);
@@ -303,9 +315,13 @@ export default [
   },
   {
     name: 'get_item',
-    description: 'Креатив: взять себе любой предмет (командой /give, нужны права оператора).',
+    description: 'Креатив: взять себе любой предмет из меню креатива (как игрок, без команд), в любом количестве.',
     parameters: { type: 'object', properties: { item: { type: 'string' }, count: { type: 'number' } }, required: ['item'] },
     async run(pal, { item, count = 1 }) {
+      if (handsReady(pal) && pal.bot.crafting?.creative?.size) {
+        const n = await getCreative(pal, item, count);
+        return `Взял из креатива ${n} ${String(item).replace(/^minecraft:/, '')}.`;
+      }
       const b = resolveBlock(item, pal.bot.version);
       const r = await pal.bot.command(`give ${q(pal.bot.username)} ${b.id} ${Math.min(Math.max(1, count), 64 * 36)}${b.data ? ` ${b.data}` : ''}`);
       if (!r.success) throw new ActionError(`Не вышло: ${r.output}`);
