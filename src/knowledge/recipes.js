@@ -218,6 +218,16 @@ export class RecipeDB {
     return `Добывается из блока ${names}${minTool ? ` (нужен минимум ${minTool})` : ''}.`;
   }
 
+  /** Блок, из которого добывается предмет (stone → cobblestone), и минимальный инструмент. null — не добывается из блоков. */
+  sourceBlock(item) {
+    const it = this.reg.itemsByName[item];
+    if (!it) return null;
+    const blocks = this.reg.blocksArray.filter((b) => b.name === item || (b.drops || []).some((d) => (typeof d === 'object' ? (d.drop?.id ?? d.drop ?? d.id) : d) === it.id));
+    if (!blocks.length) return null;
+    blocks.sort((a, b) => (a.name === item) - (b.name === item) || /deepslate|infested|nether/.test(a.name) - /deepslate|infested|nether/.test(b.name));
+    return blocks[0].name;
+  }
+
   // ---------------------------------------------------------------- текст для LLM
   describe(item, maxRecipes = 3) {
     const rec = this.record(item);
@@ -267,7 +277,20 @@ export class RecipeDB {
     if (!candidates.length) { plan.gather[item] = (plan.gather[item] || 0) + qty; return; }
 
     // выбираем рецепт, для которого в инвентаре уже больше всего ингредиентов
-    const score = (r) => Object.entries(r.ingredients).reduce((s, [i, n]) => s + Math.min(1, (inv[i] || 0) / n), 0) / Object.keys(r.ingredients).length;
+    // + на шаг вглубь: доски, которые можно сделать из брёвен в инвентаре, почти так же хороши, как готовые;
+    // редкие материалы (бамбук, вишня, адское дерево) — в последнюю очередь, дуб — по умолчанию
+    const avail = (i, n) => {
+      if ((inv[i] || 0) >= n) return 1;
+      const part = (inv[i] || 0) / n;
+      const makeable = this.craftingRecipes(i).some((r2) => Object.keys(r2.ingredients).every((j) => (inv[j] || 0) > 0))
+        || this.smeltingRecipes(i).some((r2) => Object.keys(r2.ingredients).every((j) => (inv[j] || 0) > 0));
+      return Math.max(part, makeable ? 0.8 : 0);
+    };
+    const rare = (i) => (i === 'charcoal' ? 0.9 : /bamboo|cherry|crimson|warped|mangrove|pale_oak|deepslate|blackstone/.test(i) ? 0.3 : 0) - (/^oak_|^coal$/.test(i) ? 0.05 : 0);
+    const score = (r) => {
+      const ings = Object.entries(r.ingredients);
+      return ings.reduce((s, [i, n]) => s + avail(i, n) - rare(i), 0) / ings.length;
+    };
     candidates = candidates.map((r, idx) => ({ r, s: score(r) - idx * 1e-3 })).sort((a, b) => b.s - a.s).map((x) => x.r);
     const r = candidates[0];
     const per = r.output.count;

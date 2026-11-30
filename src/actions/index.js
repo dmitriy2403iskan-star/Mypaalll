@@ -5,14 +5,15 @@ import crafting from './crafting.js';
 import building from './building.js';
 import interaction from './interaction.js';
 import agentic from './agentic.js';
+import obtainActions from './obtain.js';
 import bedrock from '../bedrock/actions.js';
 import { ActionError } from './util.js';
 import { actionAllowed, blockedReason } from '../agent/modes.js';
 
-export const ACTIONS = [...movement, ...gathering, ...crafting, ...building, ...interaction, ...agentic];
+export const ACTIONS = [...obtainActions, ...movement, ...gathering, ...crafting, ...building, ...interaction, ...agentic];
 // Bedrock: свои действия через команды + общие «мыслительные» (память, планы, рецепты)
 const SHARED = new Set(['get_recipe', 'plan_crafting', 'list_variants', 'create_plan', 'update_plan_step', 'finish_plan', 'remember', 'wait']);
-export const BEDROCK_ACTIONS = [...bedrock, ...agentic.filter((a) => SHARED.has(a.name))];
+export const BEDROCK_ACTIONS = [...obtainActions, ...bedrock, ...agentic.filter((a) => SHARED.has(a.name))];
 
 const javaByName = new Map(ACTIONS.map((a) => [a.name, a]));
 const bedrockByName = new Map(BEDROCK_ACTIONS.map((a) => [a.name, a]));

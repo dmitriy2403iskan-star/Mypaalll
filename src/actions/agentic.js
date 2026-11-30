@@ -41,7 +41,7 @@ export default [
     async run(pal, { item, count = 1 }) {
       const bot = pal.bot;
       const java = pal.edition !== 'bedrock';
-      return pal.recipes().describePlan(String(item).replace(/^minecraft:/, ''), count, java ? inventory(bot) : {}, {
+      return pal.recipes().describePlan(String(item).replace(/^minecraft:/, ''), count, java ? inventory(bot) : { ...(bot.inventory?.summary?.() || {}) }, {
         hasTable: java && findBlocks(bot, 'crafting_table', 24, 1).length > 0,
         hasFurnace: java && findBlocks(bot, 'furnace', 24, 1).length > 0,
       });

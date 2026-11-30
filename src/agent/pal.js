@@ -23,6 +23,11 @@ import { modeProfile, normalizeMode } from './modes.js';
 
 const STOP_WORDS = /^(стоп|stop|хватит|остановись|замри|halt)[!. ]*$/i;
 const MAX_AUTO_CONTINUE = 6;
+// частые команды — без нейросети, мгновенно (нейросеть думает 2-10 секунд)
+const FAST_COMMANDS = [
+  { re: /^(пойд[её]м|пошли|идём|идем|иди за мной|за мной|следуй за мной|го за мной|follow( me)?)[!. ]*$/i, action: 'follow_player', say: 'Иду за тобой.' },
+  { re: /^(иди сюда|ко мне|сюда|подойди|иди ко мне|come( here)?)[!. ]*$/i, action: 'go_to_player', say: 'Иду.' },
+];
 
 export class Pal extends EventEmitter {
   constructor(profileId) {
@@ -303,6 +308,18 @@ export class Pal extends EventEmitter {
       return;
     }
     this.autoContinue = 0;
+    const fast = this.bot?.entity && FAST_COMMANDS.find((c) => c.re.test(stripped));
+    const isPlayer = (n) => { const pl = this.bot?.players; return pl instanceof Map ? pl.has(n) : Boolean(pl?.[n]); };
+    if (fast && isPlayer(from)) {
+      if (this.busy) { this.interrupted = true; try { this.bot?.pathfinder?.stop(); this.bot?.collectBlock?.cancelTask(); } catch { /* */ } }
+      this.queue = [];
+      this.memory.addMessage(from, text);
+      this.say(fast.say);
+      runAction(this, fast.action, { player: from })
+        .then((r) => { this.memory.addMessage('_actions', `${fast.action} → ${r.ok ? 'ok' : 'ошибка'}: ${r.result.slice(0, 120)}`); if (!r.ok) this.say(r.result.slice(0, 200)); })
+        .catch(() => {});
+      return;
+    }
     // новое сообщение прерывает текущую цепочку — LLM увидит активный план и решит, продолжать ли
     if (this.busy) { this.interrupted = true; try { this.bot?.pathfinder?.stop(); this.bot?.collectBlock?.cancelTask(); } catch { /* */ } }
     this.queue.push({ from, text });

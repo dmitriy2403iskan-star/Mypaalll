@@ -6,7 +6,7 @@ export const MODES = {
     title: 'выживание',
     say: 'Я в выживании — буду добывать и крафтить всё сам.',
     prompt: `Режим: ВЫЖИВАНИЕ. Ресурсы настоящие и конечные.
-- Блоки и предметы надо добывать (collect_blocks), крафтить (craft_item) и плавить (smelt_item). plan_crafting подскажет цепочку.
+- Предметы надо добывать и крафтить. Любой предмет (инструмент, слитки, факелы, блоки) получай ОДНИМ вызовом obtain_item — оно само добудет, скрафтит и переплавит всю цепочку. collect_blocks/craft_item — только для простых точечных просьб.
 - Перед стройкой: dry_run → собери недостающие материалы → строй.
 - Следи за здоровьем и едой, ночью опасно, береги инструменты. Голод и бой рефлексы обрабатывают сами.`,
     blocked: ['get_item'],
@@ -30,7 +30,7 @@ export const MODES = {
     prompt: `Режим: ПРИКЛЮЧЕНИЕ. Ломать и ставить блоки нельзя (кроме разрешённых картой).
 - Не пытайся строить и копать — честно скажи, что в этом режиме нельзя.
 - Можно: ходить, следовать, охранять, сражаться, торговать предметами, крафтить из того, что есть, пользоваться сундуками.`,
-    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'get_item'],
+    blocked: ['collect_blocks', 'break_block', 'place_block', 'build_house', 'build_structure', 'build_custom', 'get_item', 'obtain_item'],
     reflex: { eat: true, flee: true, defend: true },
     freeBlocks: false,
   },

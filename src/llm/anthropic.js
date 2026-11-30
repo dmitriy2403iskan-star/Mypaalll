@@ -41,9 +41,10 @@ export class AnthropicProvider {
     const params = {
       model: this.cfg.model,
       max_tokens: maxTokens,
-      system,
+      // кэш промпта: системный промпт и список инструментов одинаковы от шага к шагу — сервер не перечитывает их заново (быстрее и дешевле)
+      system: system ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : undefined,
       messages: this.toMessages(messages),
-      ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
+      ...(tools.length ? { tools: tools.map((t, i) => ({ name: t.name, description: t.description, input_schema: t.parameters, ...(i === tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) })) } : {}),
       ...(this.cfg.effort ? { output_config: { effort: this.cfg.effort } } : {}),
     };
 
