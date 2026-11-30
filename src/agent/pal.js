@@ -361,6 +361,7 @@ export class Pal extends EventEmitter {
     const history = this.historyMessages();
     this.memory.addMessage(from, text);
 
+    if (this.edition === 'bedrock') await this.bot?.inventory?.fresh?.(3000)?.catch?.(() => {});
     const userContent = `${buildContext(this, text)}\n\n---\n[${from}]: ${text}`;
     const messages = [...history, { role: 'user', content: userContent }];
     const tools = toolSchemas(this);

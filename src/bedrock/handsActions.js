@@ -29,6 +29,9 @@ export function needPermission(pal, what) {
   if (why) throw new ActionError(`Не могу: ${why}.`);
 }
 const AIR = /^(air|cave_air|void_air)$/;
+export const WOOD = /^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo|crimson|warped)_/;
+/** Ключ «то же самое из другого дерева»: oak_planks и birch_planks → WOOD_planks. */
+export function woodKey(n) { return WOOD.test(n) ? n.replace(WOOD, 'WOOD_').replace(/_stem$/, '_log') : n; }
 
 // Семейства блоков: что игрок считает «тем же самым» (из чего выпадает нужное)
 const ORES = ['coal', 'iron', 'gold', 'copper', 'diamond', 'emerald', 'lapis', 'redstone'];
@@ -335,9 +338,23 @@ export async function buildByHands(pal, plan, origin, title, { dryRun = false } 
   const body = pal.bot;
   const abs = plan.ops.map((op) => ({ ...op, x: origin.x + op.x, y: origin.y + op.y, z: origin.z + op.z }));
   const todo = abs.filter((op) => { const b = body.blockAt(op.x, op.y, op.z); return op.dig ? b && !AIR.test(b.name) : !b || !sameBlock(body, b.name, op.block); });
+  await body.inventory.fresh?.(1000);
+  const haveOf = (item) => Math.max(...bedrockNames(body, item).map((x) => body.inventory.count(x)));
+  // дерево взаимозаменяемо: в чертеже дубовые доски, а у бота берёзовые — строим из берёзовых (как сделал бы игрок)
+  {
+    const firstBill = billOfMaterials(todo.filter((o) => o.block));
+    const inv = body.inventory.summary(); const used = {}; const remap = {};
+    for (const [item, n] of Object.entries(firstBill)) {
+      if (haveOf(item) >= n) continue;
+      const key = woodKey(item);
+      if (key === item) continue;
+      const alt = Object.keys(inv).filter((x) => x !== item && woodKey(x) === key && inv[x] - (used[x] || 0) >= n).sort((a, b) => inv[b] - inv[a])[0];
+      if (alt) { remap[item] = alt; used[alt] = (used[alt] || 0) + n; }
+    }
+    if (Object.keys(remap).length) for (const op of todo) if (op.block && remap[op.block]) op.block = remap[op.block];
+  }
   const bill = billOfMaterials(todo.filter((o) => o.block));
   const missing = {};
-  const haveOf = (item) => Math.max(...bedrockNames(body, item).map((x) => body.inventory.count(x)));
   for (const [item, n] of Object.entries(bill)) { const have = haveOf(item); if (have < n) missing[item] = n - have; }
   // креатив без команд: недостающие блоки берём из меню креатива
   if (!dryRun && body.gameMode === 'creative' && body.crafting?.creative?.size) {
@@ -568,7 +585,8 @@ export async function eatBest(pal) {
 /** Отдать игроку: подойти, посмотреть на него и выбросить (как bot.toss). */
 export async function giveTo(pal, player, item, count) {
   const body = pal.bot;
-  const name = String(item).replace(/^minecraft:/, '');
+  await body.inventory.fresh?.(2000);
+  const name = body.inventory.resolve ? body.inventory.resolve(item) : String(item).replace(/^minecraft:/, '');
   const have = body.inventory.count(name);
   if (!have) throw new ActionError(`Нет ${name} в инвентаре. Есть: ${fmt(body.inventory.summary())}`);
   if (player) {
@@ -588,6 +606,16 @@ export async function giveTo(pal, player, item, count) {
     const r = await body.crafting.drop(slot, n);
     if (!r.ok) { if (!dropped) throw new ActionError(`Не получилось выбросить: ${r.error}`); break; }
     dropped += n; left -= n;
+  }
+  // рука могла опустеть — показать это серверу, иначе игрок видит у бота отданную кирку
+  body.inventory.refreshHand?.();
+  // сверяемся с сервером: правда ли предмет ушёл (бывает, сервер молча откатывает бросок)
+  if (dropped) {
+    await body.inventory.resync().catch(() => {});
+    const realLeft = body.inventory.count(name);
+    if (realLeft > have - dropped) dropped = Math.max(0, have - realLeft);
+    body.inventory.refreshHand?.();
+    if (!dropped) throw new ActionError(`Сервер не дал выбросить ${name} — он всё ещё у меня.`);
   }
   // отойти от брошенного, чтобы не подобрать своё же обратно (задержка подбора короткая)
   if (player && dropped) {

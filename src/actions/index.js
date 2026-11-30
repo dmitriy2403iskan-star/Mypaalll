@@ -44,6 +44,8 @@ export async function runAction(pal, name, args) {
       if (real) args = { ...args, player: real };
       else if (known.length) return { ok: false, result: `Не понял, кто такой «${args.player}». Игроки в мире: ${known.join(', ')}`, ms: 0 };
     }
+    // Bedrock: сервер не всегда присылает изменения инвентаря — перед действием сверяемся, чтобы бот знал, что у него есть
+    if (pal.edition === 'bedrock' && !PASSIVE.has(name)) await pal.bot?.inventory?.fresh?.(3000)?.catch?.(() => {});
     const result = await action.run(pal, args || {});
     return { ok: true, result: String(result), ms: Date.now() - t0 };
   } catch (e) {

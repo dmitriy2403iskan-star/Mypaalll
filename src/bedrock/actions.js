@@ -334,7 +334,8 @@ export default [
     description: 'Передать предметы игроку: подойти и выбросить ему (как в Java). В креативе выдаёт командой /give.',
     parameters: { type: 'object', properties: { player: { type: 'string' }, item: { type: 'string' }, count: { type: 'number' } }, required: ['player', 'item'] },
     async run(pal, { player, item, count = 1 }) {
-      const name = String(item).replace(/^minecraft:/, '');
+      if (handsReady(pal)) await pal.bot.inventory.fresh?.(2000);
+      const name = handsReady(pal) && pal.bot.inventory.resolve ? pal.bot.inventory.resolve(item) : String(item).replace(/^minecraft:/, '');
       if (handsReady(pal) && pal.bot.inventory.count(name)) {
         const n = await giveTo(pal, player, name, count);
         return `Отдал ${n} ${name} игроку ${player}.`;

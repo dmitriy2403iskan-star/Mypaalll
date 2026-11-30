@@ -24,7 +24,7 @@ export class Inventory {
     const isInv = (w) => w === 'inventory' || w === 0;
     const isHotbar = (w) => w === 'hotbar' || w === 122;
     c.on('inventory_content', (p) => {
-      if (isInv(p.window_id)) (p.input || []).forEach((it, i) => { if (i < 36) this.slots[i] = it; });
+      if (isInv(p.window_id)) { (p.input || []).forEach((it, i) => { if (i < 36) this.slots[i] = it; }); this.syncedAt = Date.now(); }
       else if (isHotbar(p.window_id)) (p.input || []).forEach((it, i) => { if (i < 9) this.slots[i] = it; });
       this.body.emit('inventoryChanged');
     });
@@ -57,6 +57,32 @@ export class Inventory {
         c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'inventory_mismatch', actions: [] } });
       } catch (e) { this.body.emit('flayerError', e); finish(false); }
     });
+  }
+
+  /** Свежий инвентарь: если с последней полной сверки прошло больше maxAgeMs — просим сервер прислать его заново. */
+  async fresh(maxAgeMs = 3000) {
+    if (Date.now() - (this.syncedAt || 0) <= maxAgeMs) return true;
+    return this.resync(1200);
+  }
+
+  /** Сообщить серверу, что в руке (после броска/крафта рука могла опустеть, а другие игроки всё ещё видят старый предмет). */
+  refreshHand() {
+    const item = this.slots[this.selected]?.network_id ? this.slots[this.selected] : { network_id: 0 };
+    try {
+      this.body.client.queue('mob_equipment', { runtime_entity_id: this.body.runtimeId, item, slot: this.selected, selected_slot: this.selected, window_id: 'inventory' });
+    } catch (e) { this.body.emit('flayerError', e); }
+  }
+
+  /** Имя предмета из инвентаря по неточному запросу: «pickaxe» → лучшая кирка, «planks» → любые доски. */
+  resolve(name) {
+    name = String(name).replace(/^minecraft:/, '').toLowerCase();
+    const have = this.summary();
+    if (have[name]) return name;
+    const tiers = ['netherite', 'diamond', 'iron', 'golden', 'stone', 'wooden'];
+    const rank = (n) => { const i = tiers.findIndex((t) => n.startsWith(`${t}_`)); return i < 0 ? 99 : i; };
+    const base = name.replace(/s$/, '');
+    const cands = Object.keys(have).filter((n) => n.includes(base) || n.endsWith(`_${base}`)).sort((a, b) => rank(a) - rank(b));
+    return cands[0] || name;
   }
 
   resyncSoon(ms = 400) {

@@ -3,7 +3,7 @@
 // Нейросеть больше не ведёт крафт по шагам — это и быстрее (один вызов вместо 10-20), и надёжнее.
 import { ActionError } from './util.js';
 import { inventory as javaInventory, findBlocks } from '../minecraft/world.js';
-import { findBlocksNear } from '../bedrock/handsActions.js';
+import { findBlocksNear, WOOD, woodKey } from '../bedrock/handsActions.js';
 
 const TIERS = ['wooden', 'stone', 'iron', 'diamond', 'netherite'];
 const TIERS_ALL = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'];
@@ -66,15 +66,26 @@ export async function obtain(pal, item, count, { depth = 0, log = [], run } = {}
     return r.result;
   };
 
-  const start = invOf(pal)[item] || 0;
+  // деревянное (доски, двери, ступеньки…) — делаем из того дерева, что уже есть, и считаем любое дерево
+  const pickWood = (inv0) => {
+    if (!WOOD.test(item) || inv0[item] > 0) return;
+    const woodHave = Object.keys(inv0).filter((n) => (isLog(n) || isPlanks(n)) && inv0[n] > 0).sort((a, b) => inv0[b] - inv0[a])[0];
+    const kind = woodHave?.match(WOOD)?.[1];
+    const alt = kind && item.replace(WOOD, `${kind}_`);
+    if (alt && recipes.exists(alt)) item = alt;
+  };
+  const countOf = (inv) => (WOOD.test(item) ? Object.entries(inv).filter(([n]) => woodKey(n) === woodKey(item)).reduce((a, [, c]) => a + c, 0) : inv[item] || 0);
+  const start = countOf(invOf(pal));
   const target = start + count;
   if (pal.gameMode === 'creative') { await act('get_item', { item, count }); return log; }
 
   let lastKey = ''; let repeats = 0;
   for (let iter = 0; iter < 60; iter++) {
     if (pal.interrupted) throw new ActionError('Прервано.');
+    if (pal.edition === 'bedrock') await pal.bot.inventory.fresh?.(500)?.catch?.(() => {});
     const inv = invOf(pal);
-    const have = inv[item] || 0;
+    pickWood(inv);
+    const have = countOf(inv);
     if (have >= target) return log;
     const plan = recipes.craftPlan(item, target - have, inv, {});
 
@@ -151,7 +162,9 @@ export default [
         throw new ActionError(`${e.message}${log.length ? ` | Сделано: ${log.slice(-8).join('; ')}` : ''}`);
       }
       const name = String(item).replace(/^minecraft:/, '');
-      return `Готово: ${name} теперь ${invOf(pal)[name] || 0} шт. Шаги: ${log.slice(-10).join('; ') || 'уже было в инвентаре'}`;
+      const inv = invOf(pal);
+      const same = Object.entries(inv).filter(([n]) => woodKey(n) === woodKey(name));
+      return `Готово: ${same.map(([n, c]) => `${n} ×${c}`).join(', ') || `${name} ×0`}. Шаги: ${log.slice(-10).join('; ') || 'уже было в инвентаре'}`;
     },
   },
 ];
