@@ -36,6 +36,8 @@ export class OpenAICompatibleProvider {
       max_tokens: maxTokens,
     };
     if (temperature !== undefined) body.temperature = temperature;
+    // OpenRouter: одну модель держат несколько хостингов — просим самый быстрый, а не самый дешёвый
+    if (/openrouter\.ai/.test(baseUrl)) body.provider = { sort: 'throughput' };
     if (tools.length) {
       body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
       body.tool_choice = 'auto';
