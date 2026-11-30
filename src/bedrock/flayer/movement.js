@@ -13,25 +13,53 @@ class PhysicsWorld {
     this.world = world;
     this.jreg = require('prismarine-registry')(JAVA_PHYSICS_VERSION);
     this.JBlock = require('prismarine-block')(this.jreg);
-    this.cache = new Map();
+    this.kinds = new Map();   // вид → готовый Java-блок (переиспользуем, меняем только позицию)
+    this.tickCache = new Map(); // клетка → вид, очищается каждый тик
+  }
+
+  /** Bedrock-блок → Java-блок той же формы (плита, забор, сундук…), иначе сервер откатывает бота назад. */
+  static kindOf(b) {
+    if (!b) return 'stone'; // незагруженный чанк — не проваливаемся
+    const n = b.name;
+    if (/water/.test(n)) return 'water';
+    if (/lava/.test(n)) return 'lava';
+    if (/ladder|vine/.test(n)) return 'ladder';
+    if (/web/.test(n)) return 'cobweb';
+    if (b.solid) return 'stone';
+    if (/fence_gate/.test(n)) return 'air';
+    if (/fence|(^|_)wall$|cobblestone_wall|border_block/.test(n)) return 'oak_fence';
+    if (/pane|iron_bars/.test(n)) return 'stone';
+    if (/slab/.test(n)) return /double/.test(n) ? 'stone' : 'stone_slab';
+    if (/stairs/.test(n)) return 'stone_slab'; // нижняя половина: на ступеньку заходят шагом
+    if (/chest|ender_chest/.test(n)) return 'chest';
+    if (/(^|_)bed$/.test(n)) return 'red_bed';
+    if (/farmland|grass_path|dirt_path/.test(n)) return 'farmland';
+    if (/carpet/.test(n)) return 'white_carpet';
+    if (/cauldron|anvil|hopper|lectern|enchanting_table|brewing_stand|grindstone|stonecutter|composter|bell$|campfire/.test(n)) return 'stone';
+    return 'air';
   }
 
   javaBlock(kind) {
-    if (!this.cache.has(kind)) this.cache.set(kind, this.jreg.blocksByName[kind].defaultState);
-    return this.JBlock.fromStateId(this.cache.get(kind), 0);
+    let jb = this.kinds.get(kind);
+    if (!jb) {
+      const def = this.jreg.blocksByName[kind] || this.jreg.blocksByName.stone;
+      jb = this.JBlock.fromStateId(def.defaultState, 0);
+      this.kinds.set(kind, jb);
+    }
+    return jb;
+  }
+
+  kindAt(x, y, z) {
+    const k = `${x},${y},${z}`;
+    let kind = this.tickCache.get(k);
+    if (kind === undefined) { kind = PhysicsWorld.kindOf(this.world.blockAt(x, y, z)); this.tickCache.set(k, kind); }
+    return kind;
   }
 
   getBlock(pos) {
-    const b = this.world.blockAt(pos.x, pos.y, pos.z);
-    let kind = 'air';
-    if (!b) kind = 'stone'; // незагруженный чанк — не проваливаемся
-    else if (/water/.test(b.name)) kind = 'water';
-    else if (/lava/.test(b.name)) kind = 'lava';
-    else if (/ladder|vine/.test(b.name)) kind = 'ladder';
-    else if (/web/.test(b.name)) kind = 'cobweb';
-    else if (b.solid) kind = 'stone';
-    const jb = this.javaBlock(kind);
-    jb.position = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
+    const x = Math.floor(pos.x); const y = Math.floor(pos.y); const z = Math.floor(pos.z);
+    const jb = this.javaBlock(this.kindAt(x, y, z));
+    jb.position = new Vec3(x, y, z); // физика сразу читает форму и позицию — общий объект безопасен
     return jb;
   }
 }
@@ -62,24 +90,42 @@ export function authInputBuilder(version) {
 }
 
 // ---------------------------------------------------------------- поиск пути A*
-export function findPath(world, start, goal, { range = 1, maxNodes = 4000 } = {}) {
-  const climb = (x, y, z) => /ladder|vine/.test(world.blockAt(x, y, z)?.name || '');
-  const solid = (x, y, z) => { const b = world.blockAt(x, y, z); return !b || (b.solid && !climb(x, y, z)); };
-  // вода проходима (мелководье, реки — физика сама плывёт), лава — нет; лестница — проходима (по ней лезут)
-  const free = (x, y, z) => { const b = world.blockAt(x, y, z); return b && (!b.solid || climb(x, y, z)) && !/lava|fire/.test(b.name); };
-  const wet = (x, y, z) => /water/.test(world.blockAt(x, y, z)?.name || '');
+/** Двоичная куча по f — O(log n) вместо перебора всего списка на каждом шаге. */
+class Heap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  push(v) { const a = this.a; a.push(v); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (a[p].f <= a[i].f) break; [a[p], a[i]] = [a[i], a[p]]; i = p; } }
+  pop() {
+    const a = this.a; const top = a[0]; const last = a.pop();
+    if (a.length) { a[0] = last; let i = 0; for (;;) { const l = 2 * i + 1; const r = l + 1; let m = i; if (l < a.length && a[l].f < a[m].f) m = l; if (r < a.length && a[r].f < a[m].f) m = r; if (m === i) break; [a[m], a[i]] = [a[i], a[m]]; i = m; } }
+    return top;
+  }
+}
+
+export function findPath(world, start, goal, { range = 1, maxNodes = 3000 } = {}) {
+  // кэш блоков на время одного поиска: каждый blockAt — разбор чанка, это главная нагрузка на телефоне
+  const cache = new Map();
+  const at = (x, y, z) => { const k = `${x},${y},${z}`; if (!cache.has(k)) cache.set(k, world.blockAt(x, y, z)); return cache.get(k); };
+  const climb = (x, y, z) => /ladder|vine/.test(at(x, y, z)?.name || '');
+  const kind = (x, y, z) => PhysicsWorld.kindOf(at(x, y, z));
+  // на что можно встать: полный блок, плита, ступенька, сундук, грядка (не забор — он 1.5 блока)
+  const solid = (x, y, z) => { const k = kind(x, y, z); return k === 'stone' || k === 'stone_slab' || k === 'chest' || k === 'farmland' || k === 'red_bed'; };
+  // где можно стоять/идти: воздух, трава, вода, лестница; не лава, не забор, не плита (в ней не стоят)
+  const free = (x, y, z) => { const b = at(x, y, z); if (!b || /lava|fire/.test(b.name)) return false; const k = kind(x, y, z); return k === 'air' || k === 'water' || k === 'ladder' || k === 'white_carpet'; };
+  const wet = (x, y, z) => /water/.test(at(x, y, z)?.name || '');
   const standable = (x, y, z) => free(x, y, z) && free(x, y + 1, z) && (solid(x, y - 1, z) || wet(x, y, z) || wet(x, y - 1, z) || climb(x, y, z) || climb(x, y - 1, z));
   const key = (x, y, z) => `${x},${y},${z}`;
   const h = (x, y, z) => Math.hypot(x - goal.x, (y - goal.y) * 1.5, z - goal.z);
   const s = { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) };
-  const open = [{ ...s, g: 0, f: h(s.x, s.y, s.z), parent: null }];
+  const open = new Heap();
+  const first = { ...s, g: 0, f: h(s.x, s.y, s.z), parent: null };
+  open.push(first);
   const seen = new Map([[key(s.x, s.y, s.z), 0]]);
-  let best = open[0];
+  let best = first;
   let n = 0;
-  while (open.length && n++ < maxNodes) {
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
-    const cur = open.splice(bi, 1)[0];
+  while (open.size && n++ < maxNodes) {
+    const cur = open.pop();
+    if (cur.g > (seen.get(key(cur.x, cur.y, cur.z)) ?? Infinity)) continue; // устаревшая запись
     if (h(cur.x, cur.y, cur.z) < h(best.x, best.y, best.z)) best = cur;
     if (Math.hypot(cur.x - goal.x, cur.z - goal.z) <= range && Math.abs(cur.y - goal.y) <= 1.5) return rebuild(cur);
     // вверх/вниз по лестнице (по вертикали в той же клетке)
@@ -185,6 +231,7 @@ export class Movement {
 
   /** Повернуться к точке (радианы в соглашении Mineflayer). */
   lookAt(target) {
+    this.lookLock = Date.now() + 1000;
     const p = this.fake.entity.position;
     const dx = target.x - p.x; const dz = target.z - p.z; const dy = target.y - (p.y + EYE);
     this.fake.entity.yaw = Math.atan2(-dx, -dz);
@@ -237,6 +284,7 @@ export class Movement {
   onTick() {
     const ent = this.fake.entity;
     if (!this.world.loaded(ent.position.x, ent.position.z)) { this.send(); return; }
+    this.pworld.tickCache.clear();
     this.drive();
     const state = new this.PlayerState(this.fake, this.controls);
     this.physics.simulatePlayer(state, this.pworld);
@@ -248,35 +296,75 @@ export class Movement {
   drive() {
     this.clearControls();
     const g = this.follow ? this.followTarget() : this.goal;
-    if (!g) return;
     const pos = this.fake.entity.position;
+    if (!g) { this.idleLook(pos); return; }
     const dist = Math.hypot(g.x - pos.x, g.z - pos.z);
     if (dist <= (g.range ?? 1.5) && Math.abs(g.y - pos.y) < 2) {
       if (this.goal && !this.follow) { const done = this.goal; this.goal = null; done.resolve?.(); }
       this.path = [];
+      this.idleLook(pos);
       return;
     }
     if (this.goal && Date.now() - this.goal.started > this.goal.timeoutMs) {
       const failed = this.goal; this.goal = null; failed.reject?.(new Error('Не успел дойти (таймаут)')); return;
     }
-    // пересчёт пути раз в секунду или когда путь кончился
-    if (!this.path.length || Date.now() > (this.repathAt || 0)) {
+    // путь пересчитываем, только когда нужно: кончился, цель ушла, сбились с пути — и не чаще раза в 0.5 с
+    const now = Date.now();
+    const goalMoved = !this.pathGoal || Math.hypot(g.x - this.pathGoal.x, g.z - this.pathGoal.z) > 1.5 || Math.abs(g.y - this.pathGoal.y) > 1;
+    const offPath = this.path[0] && Math.hypot(this.path[0].x + 0.5 - pos.x, this.path[0].z + 0.5 - pos.z) > 2.5;
+    if ((!this.path.length || goalMoved || offPath || now > (this.repathAt || 0)) && now > (this.repathMin || 0)) {
       const r = findPath(this.world, pos, g, { range: g.range ?? 1.5 });
       this.path = r.path.slice(1);
-      this.repathAt = Date.now() + 1000;
+      this.pathGoal = { x: g.x, y: g.y, z: g.z };
+      this.repathAt = now + 4000;
+      this.repathMin = now + 500;
       if (!this.path.length && r.partial && this.goal) {
         const failed = this.goal; this.goal = null; failed.reject?.(new Error('Пути нет')); return;
       }
     }
     let next = this.path[0];
-    while (next && Math.hypot(next.x + 0.5 - pos.x, next.z + 0.5 - pos.z) < 0.35 && Math.abs(next.y - pos.y) < 1) { this.path.shift(); next = this.path[0]; }
-    const aim = next ? { x: next.x + 0.5, y: next.y, z: next.z + 0.5 } : g;
-    this.lookAt({ x: aim.x, y: pos.y + EYE, z: aim.z });
+    // точка пройдена: подошли вплотную или уже ближе к следующей, чем она сама (проскочили — не возвращаемся)
+    const d2 = (a, x, z) => Math.hypot(a.x + 0.5 - x, a.z + 0.5 - z);
+    while (next && Math.abs(next.y - pos.y) < 1 && (d2(next, pos.x, pos.z) < 0.5
+      || (this.path[1] && this.path[1].y === next.y && d2(this.path[1], pos.x, pos.z) < d2(this.path[1], next.x + 0.5, next.z + 0.5)))) { this.path.shift(); next = this.path[0]; }
+    // смотрим на точку дальше по ровному участку — без зигзагов от клетки к клетке
+    let aimNode = next;
+    if (next && this.path[1] && this.path[1].y === next.y && Math.abs(next.y - Math.floor(pos.y)) < 1) aimNode = this.path[1];
+    const aim = aimNode ? { x: aimNode.x + 0.5, y: aimNode.y, z: aimNode.z + 0.5 } : g;
+    const turn = this.turnTo({ x: aim.x, y: pos.y + EYE, z: aim.z }, 45);
+    // резкий поворот — сначала развернуться (2–3 тика), потом идти: без кругов вокруг точки
+    if (turn > 75 && this.fake.entity.onGround) { this.fake.entity.velocity.x *= 0.5; this.fake.entity.velocity.z *= 0.5; return; }
     this.controls.forward = true;
     if (this.unstick(pos)) return;
-    this.controls.sprint = Math.hypot(aim.x - pos.x, aim.z - pos.z) > 4;
+    // бег — когда идти далеко и сытость позволяет (при голоде ≤ 6 сервер бег запрещает и откатывает бота)
+    this.controls.sprint = dist > 6 && (this.body.food ?? 20) > 6 && !this.fake.entity.isInWater;
     // прыжок: ступенька, упёрлись в стену или плывём (держимся на поверхности)
     if ((next && next.y > Math.floor(pos.y)) || this.fake.entity.isCollidedHorizontally || this.fake.entity.isInWater) this.controls.jump = true;
+  }
+
+  /** Плавный поворот: не больше maxDeg за тик — бот не дёргает головой от точки к точке. */
+  turnTo(target, maxDeg = 40) {
+    const e = this.fake.entity;
+    const p = e.position;
+    const dx = target.x - p.x; const dz = target.z - p.z; const dy = target.y - (p.y + EYE);
+    const wantYaw = Math.atan2(-dx, -dz); const wantPitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const max = (maxDeg * Math.PI) / 180;
+    let d = wantYaw - e.yaw;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    e.yaw += Math.max(-max, Math.min(max, d));
+    e.yaw = Math.atan2(Math.sin(e.yaw), Math.cos(e.yaw)); // держим угол в −180…180
+    e.pitch += Math.max(-max, Math.min(max, wantPitch - e.pitch));
+    return Math.abs(d) * 180 / Math.PI; // сколько градусов оставалось повернуть
+  }
+
+  /** В покое — смотреть на ближайшего игрока (как живой напарник), а не застывать взглядом в пустоту. */
+  idleLook(pos) {
+    if (this.lookLock && Date.now() < this.lookLock) return; // только что повернулись вручную (удар, установка блока)
+    const me = String(this.body.runtimeId);
+    const pl = this.body.entities?.nearest?.(pos, (e) => e.type === 'player' && String(e.id) !== me, 12);
+    if (pl?.position) this.turnTo({ x: pl.position.x, y: pl.position.y + EYE, z: pl.position.z }, 15);
+    else if (Math.abs(this.fake.entity.pitch) > 0.05) this.fake.entity.pitch *= 0.8; // взгляд к горизонту
   }
 
   followTarget() {

@@ -80,3 +80,21 @@ test('Промпт: пример из промпта собирается без
   assert.equal(actionTimeout('build_saved'), 0);
   assert.equal(actionTimeout('design_build'), 0);
 });
+
+test('Ходьба Bedrock: обход забора, подъём, коридор — без кружения и застревания', async () => {
+  const { Movement } = await import('../src/bedrock/flayer/movement.js');
+  const body = { client: { on() {}, queue() {} }, version: '1.21.50', entities: { nearest: () => null }, food: 20 };
+  const air = { name: 'air', solid: false }; const stone = { name: 'stone', solid: true };
+  const walk = (blockAt, goal) => {
+    const m = new Movement(body, { blockAt, loaded: () => true }); m.send = () => {};
+    m.fake.entity.position.set(0.5, 64, 0.5);
+    let ok = false;
+    m.goal = { ...goal, range: 1.2, started: Date.now(), timeoutMs: 1e9, resolve: () => { ok = true; }, reject: () => {} };
+    for (let i = 0; i < 800 && m.goal; i++) m.onTick();
+    return ok;
+  };
+  assert.ok(walk((x, y, z) => (y < 64 ? stone : y === 64 && x === 5 && z !== 10 ? { name: 'oak_fence', solid: false } : air), { x: 20, y: 64, z: 0 }), 'забор');
+  assert.ok(walk((x, y) => (y < 64 + Math.max(0, Math.floor(x / 2)) ? stone : air), { x: 16, y: 72, z: 0 }), 'подъём');
+  const maze = (x, y, z) => { if (x < -1 || z < -1 || z > 9) return y < 67 ? stone : air; if (y < 64) return stone; if (y > 66) return air; return (x === 3 && z < 8) || (x === 6 && z > 1) || (x === 9 && z < 8) ? stone : air; };
+  assert.ok(walk(maze, { x: 12, y: 64, z: 0 }), 'коридор');
+});
