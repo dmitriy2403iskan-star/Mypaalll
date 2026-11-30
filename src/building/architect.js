@@ -12,8 +12,8 @@
 //
 // Координаты деталей: x — вправо, z — вглубь (z=0 — фасад со входом, игрок стоит перед ним), y — вверх, y=0 — первый слой на земле.
 
-const MAX_SPAN = 40;        // максимальный размер по любой оси
-const MAX_BLOCKS = 6000;    // максимальное число операций
+const MAX_SPAN = 1024;      // только защита от мусора в координатах (например 1e9), а не лимит на размер
+const MAX_BLOCKS = 2_000_000; // только защита от зависания процесса при явной ошибке в проекте
 const ATTACH_DOWN = /(_door|door|torch|lantern|_carpet|carpet|_bed|bed|flower_pot|rail|_sign|sign|pressure_plate|_button)$/;
 const FALLING = /^(sand|red_sand|gravel|.*concrete_powder|anvil|chipped_anvil|damaged_anvil)$/;
 const AIR = /^(air|cave_air|void_air|empty|clear|-)$/;
@@ -271,8 +271,7 @@ export function validate(compiled, { isKnownBlock = () => true } = {}) {
   const at = new Map(solid.map((o) => [key(o.x, o.y, o.z), o.block]));
 
   if (solid.length < 12) errors.push(`Слишком мало блоков (${solid.length}) — это не постройка.`);
-  if (ops.length > MAX_BLOCKS) errors.push(`Слишком много операций (${ops.length} > ${MAX_BLOCKS}) — уменьши размеры.`);
-  if (size.w > MAX_SPAN || size.l > MAX_SPAN || size.h > MAX_SPAN + 10) errors.push(`Слишком большой размер ${size.w}x${size.l}x${size.h} (максимум ${MAX_SPAN} по ширине/длине).`);
+  if (size.w > MAX_SPAN || size.l > MAX_SPAN || size.h > MAX_SPAN) errors.push(`Координаты похожи на ошибку: размер ${size.w}x${size.l}x${size.h}.`);
 
   const unknown = [...new Set(solid.map((o) => o.block))].filter((b) => !isKnownBlock(b));
   if (unknown.length) errors.push(`Неизвестные блоки: ${unknown.join(', ')}. Используй точные id Minecraft (например oak_planks, stone_bricks, white_wool).`);
@@ -381,10 +380,12 @@ export const DESIGNER_PROMPT = `Ты — опытный архитектор-с�
 - {"type":"clear","from":[x,y,z],"to":[x,y,z]} — вырезать (проём, внутренность). block "air" в любой детали тоже вырезает.
 - {"type":"pattern","at":[x,y,z],"rows":["PPP","P.P"],"legend":{"P":"oak_planks"}} — мелкая деталь слоем-картинкой.
 
+Правила стыковки (частые ошибки): from/to включительны; крыша начинается на слой выше верха стен и выступает на 1 блок за стены (стены x 0..6 → gable from [-1,..] to [7,..]); конус на башне — радиус на 1 больше башни; дверь — сначала clear проёма [x,1,0]–[x,2,0], потом block oak_door в [x,1,0]; лопасти и балконы соединяй с постройкой (line); окна glass_pane прямо в стене на y=2 каждого этажа. Порядок: массивы → крыши → проёмы → детали. Делай подробно: 15–60 деталей.
+
 Правила качества:
 - Используй 3–6 контрастных материалов: основание (камень/булыжник), стены, каркас (брёвна на углах и балках), крыша (тёмные доски, кирпич), детали (шерсть/доски для парусов, стекло для окон). Только точные id блоков Minecraft Java (oak_planks, stone_bricks, cobblestone, spruce_log, white_wool, glass_pane, oak_door, lantern, oak_fence…). Не используй песок/гравий на высоте — они падают.
 - Обязательно вход (дверь 2 блока высотой с проёмом), окна, крыша, чёткий силуэт. Пропорции как у реального объекта.
-- Размер в пределах 40x40 по земле и до 45 в высоту. Не делай слишком мелко: узнаваемая постройка — минимум 7 блоков.
+- Размер — какой нужен объекту, без ограничений. Не делай слишком мелко: узнаваемая постройка — минимум 7 блоков.
 
 Ответ — ТОЛЬКО JSON (без пояснений вокруг):
 {"name":"...","idea":"...","checklist":["..."],"materials":{"роль":"block_id"},"parts":[ ... ]}`;

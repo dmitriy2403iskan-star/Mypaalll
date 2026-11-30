@@ -40,7 +40,6 @@ test('Урожай: зрелость в Bedrock и Java', () => {
 test('Сторож: короткие действия ограничены, долгие — нет', async () => {
   const { actionTimeout } = await import('../src/actions/index.js');
   assert.equal(actionTimeout('go_to_player'), 90_000);
-  assert.equal(actionTimeout('design_build'), 15 * 60_000);
   assert.equal(actionTimeout('collect_blocks'), 15 * 60_000);
 });
 
@@ -64,4 +63,20 @@ test('Библиотека: ответ любого ИИ во всех форм�
   assert.deepEqual(quickCommand('построй мельница', 'S', pal), { action: 'build_saved', args: { name: 'Мельница' } });
   assert.ok(removeBlueprint('Мельница'));
   assert.deepEqual(listBlueprints(), []);
+});
+
+test('Промпт: пример из промпта собирается без ошибок, лимитов размера нет', async () => {
+  const { importPrompt, importBlueprint } = await import('../src/building/library.js');
+  const text = importPrompt('дом');
+  const ex = text.slice(text.indexOf('{"format"'), text.indexOf('═══ ШАГ 6'));
+  const bp = importBlueprint(ex);
+  assert.equal(bp.name, 'Домик');
+  assert.deepEqual(bp.warnings, []);
+  assert.deepEqual(bp.size, { w: 9, l: 9, h: 10 });
+  // большая постройка (100x100) больше не отклоняется
+  const big = importBlueprint({ name: 'Площадь', parts: [{ type: 'box', from: [0, 0, 0], to: [99, 0, 99], block: 'stone' }] });
+  assert.equal(big.blocks, 10000);
+  const { actionTimeout } = await import('../src/actions/index.js');
+  assert.equal(actionTimeout('build_saved'), 0);
+  assert.equal(actionTimeout('design_build'), 0);
 });

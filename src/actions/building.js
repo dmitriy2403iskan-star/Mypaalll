@@ -110,12 +110,12 @@ export default [
     parameters: {
       type: 'object',
       properties: {
-        width: { type: 'number', description: 'Ширина (5-21), по умолчанию 7' },
-        length: { type: 'number', description: 'Длина (5-21), по умолчанию 7' },
-        floors: { type: 'number', description: 'Этажей (1-4), по умолчанию 1' },
-        floor_height: { type: 'number', description: 'Высота этажа 3-6, по умолчанию 4' },
+        width: { type: 'number', description: 'Ширина, по умолчанию 7' },
+        length: { type: 'number', description: 'Длина, по умолчанию 7' },
+        floors: { type: 'number', description: 'Этажей, по умолчанию 1' },
+        floor_height: { type: 'number', description: 'Высота этажа, по умолчанию 4' },
         basement: { type: 'boolean', description: 'Есть ли подвал' },
-        basement_depth: { type: 'number', description: 'Глубина подвала 2-6, по умолчанию 3' },
+        basement_depth: { type: 'number', description: 'Глубина подвала, по умолчанию 3' },
         basement_lined: { type: 'boolean', description: 'Обшить стены подвала материалом стен' },
         roof: { type: 'string', enum: ['gable', 'flat', 'none'], description: 'gable — двускатная (по умолчанию)' },
         wall_material: { type: 'string', description: 'по умолчанию oak_planks' },
@@ -163,7 +163,7 @@ export default [
 layers — слои снизу вверх; каждый слой — массив строк (строка = ряд по z, символ = блок по x).
 legend — что значит символ, массив строк вида "P=oak_planks", например ["P=oak_planks","G=glass_pane","L=oak_log","D=oak_door"].
 "." или пробел — не трогать, "-" — выкопать/очистить. base_y — высота первого слоя относительно земли (например -3 для подвала).
-Держи чертёж компактным (до ~15x15). Сначала dry_run=true.`,
+Сначала dry_run=true.`,
     parameters: {
       type: 'object',
       properties: {

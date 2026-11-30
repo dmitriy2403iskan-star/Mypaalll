@@ -26,8 +26,8 @@ function layout(rooms) {
   const cursor = {};
   return rooms.map((r, i) => {
     const floor = Math.round(r.floor ?? 0);
-    const width = Math.max(3, Math.min(25, Math.round(r.width ?? 6)));
-    const length = Math.max(3, Math.min(25, Math.round(r.length ?? 6)));
+    const width = Math.max(3, Math.min(256, Math.round(r.width ?? 6)));
+    const length = Math.max(3, Math.min(256, Math.round(r.length ?? 6)));
     let { x, z } = r;
     if (x === undefined || z === undefined) { x = cursor[floor] ?? 0; z = 0; }
     cursor[floor] = Math.max(cursor[floor] ?? 0, x + width - 1);

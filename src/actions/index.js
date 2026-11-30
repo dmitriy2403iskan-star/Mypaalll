@@ -31,13 +31,16 @@ export function toolSchemas(pal) {
 const PASSIVE = new Set(['inspect_surroundings', 'find_block', 'get_recipe', 'create_plan', 'update_plan_step', 'finish_plan', 'remember', 'save_location', 'equip', 'eat', 'wait']);
 
 // Сторож от зависаний: короткие действия — до 90 с, долгие (стройка, добыча, крафт цепочкой) — до 15 мин.
-const LONG = /^(collect_blocks|build_|design_build|craft_item|smelt_item|explore|go_to_coords|go_to_location|clear_hostiles|store_in_chest|take_from_chest|harvest_crops|create_plan)/;
-export const actionTimeout = (name) => (LONG.test(name) ? 15 * 60_000 : 90_000);
+const LONG = /^(collect_blocks|craft_item|smelt_item|explore|go_to_coords|go_to_location|clear_hostiles|store_in_chest|take_from_chest|harvest_crops|create_plan)/;
+// стройка — без ограничения по времени: большая постройка руками может идти часами (остановить — «стоп»)
+const UNLIMITED = /^(build_|design_build|place_in_building|remove_room|remove_in_building)/;
+export const actionTimeout = (name) => (UNLIMITED.test(name) ? 0 : LONG.test(name) ? 15 * 60_000 : 90_000);
 
 class WatchdogTimeout extends ActionError {}
 async function withWatchdog(pal, name, promise) {
   let timer;
   const limit = actionTimeout(name);
+  if (!limit) return promise;
   const guard = new Promise((_, reject) => { timer = setTimeout(() => reject(new WatchdogTimeout(`Завис на ${name} (${Math.round(limit / 1000)} с) — остановился. Попробуй по-другому или ближе.`)), limit); });
   try {
     return await Promise.race([promise, guard]);

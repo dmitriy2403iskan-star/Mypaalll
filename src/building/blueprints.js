@@ -15,10 +15,10 @@ export function doorFor(material) {
  * «дом с подвалом», «без подвала», «двухэтажный», «с окнами», «с двускатной крышей», «из камня» …
  */
 export function house(o = {}) {
-  const w = clamp(o.width ?? 7, 5, 21);
-  const l = clamp(o.length ?? 7, 5, 21);
-  const floors = clamp(o.floors ?? 1, 1, 4);
-  const fh = clamp(o.floor_height ?? 4, 3, 6);          // от пола до следующего пола
+  const w = clamp(o.width ?? 7, 5, 256);
+  const l = clamp(o.length ?? 7, 5, 256);
+  const floors = clamp(o.floors ?? 1, 1, 64);
+  const fh = clamp(o.floor_height ?? 4, 3, 16);          // от пола до следующего пола
   const wall = o.wall_material || 'oak_planks';
   const floorMat = o.floor_material || wall;
   const roofMat = o.roof_material || wall;
@@ -27,7 +27,7 @@ export function house(o = {}) {
   const pillar = o.corner_material === 'none' ? null : (o.corner_material || (woodOf && /planks$/.test(wall) ? `${woodOf === 'crimson' || woodOf === 'warped' ? `${woodOf}_stem` : woodOf === 'bamboo' ? 'bamboo_block' : `${woodOf}_log`}` : null));
   const windowMat = o.window_material || 'glass_pane';
   const basement = Boolean(o.basement);
-  const bDepth = clamp(o.basement_depth ?? 3, 2, 6);
+  const bDepth = clamp(o.basement_depth ?? 3, 2, 32);
   const roof = ['flat', 'gable', 'none'].includes(o.roof) ? o.roof : 'gable';
   const windows = o.windows !== false;
   const door = o.door !== false;
@@ -157,7 +157,7 @@ export function house(o = {}) {
 
 /** Простые формы. */
 export function simple(type, o = {}) {
-  const w = clamp(o.width ?? 5, 1, 21); const l = clamp(o.length ?? 5, 1, 21); const h = clamp(o.height ?? 3, 1, 12);
+  const w = clamp(o.width ?? 5, 1, 256); const l = clamp(o.length ?? 5, 1, 256); const h = clamp(o.height ?? 3, 1, 256);
   const m = o.material || 'cobblestone';
   const ops = [];
   const edge = (x, z) => x === 0 || z === 0 || x === w - 1 || z === l - 1;
@@ -201,7 +201,6 @@ export function custom({ layers, legend = {}, base_y = 0 }) {
       });
     });
   });
-  if (ops.length > 3000) throw new Error('Слишком большой чертёж (больше 3000 блоков)');
   return { ops: dedupe(ops).map((op) => ({ ...op, replace: true })), summary: `свой чертёж ${maxW}x${maxL}, слоёв ${layers.length}`, size: { w: maxW, l: maxL, h: layers.length } };
 }
 
