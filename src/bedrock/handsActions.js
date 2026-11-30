@@ -72,12 +72,14 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
   const m = blockMatcher(name);
   const open = (x, y, z) => { const b = body.blockAt(x, y, z); return !b || AIR.test(b.name) || /water|lava/.test(b.name) || !b.solid; };
   const exposed = (x, y, z) => open(x + 1, y, z) || open(x - 1, y, z) || open(x, y + 1, z) || open(x, y - 1, z) || open(x, y, z + 1) || open(x, y, z - 1);
-  const dyMax = exposedOnly ? 8 : 24; // закрытую руду ищем глубже
+  const dyMax = exposedOnly ? 20 : 48; // закрытую руду ищем глубже
+  const dyUp = exposedOnly ? 16 : 12;
   for (let r = 0; r <= radius && found.length < max * 3; r++) {
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-        for (let dy = -dyMax; dy <= 8; dy++) {
+        if (body.world?.loaded && !body.world.loaded(cx + dx, cz + dz)) continue; // чанк не пришёл — нечего смотреть
+        for (let dy = -dyMax; dy <= dyUp; dy++) {
           const x = cx + dx; const y = cy + dy; const z = cz + dz;
           const b = body.blockAt(x, y, z);
           if (!b || !m.test(b.name)) continue;
@@ -100,15 +102,27 @@ export function findBlocksNear(body, name, radius = 16, max = 16, { exposedOnly 
  */
 export async function tunnelTo(pal, target) {
   const body = pal.bot;
-  const danger = (x, y, z) => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
-    .some(([a, b, c]) => /lava/.test(body.blockAt(x + a, y + b, z + c)?.name || ''));
+  const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const danger = (x, y, z) => N6.some(([a, b, c]) => /lava/.test(body.blockAt(x + a, y + b, z + c)?.name || ''));
   const open = (x, y, z) => { const b = body.blockAt(x, y, z); return !b || AIR.test(b.name) || !b.solid; };
   // цель открыта с какой-то стороны — иначе выпавшее окажется в закрытой полости и его не подобрать
-  const exposed = () => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([a, b, c]) => open(target.x + a, target.y + b, target.z + c));
-  for (let step = 0; step < 64 && !pal.interrupted; step++) {
-    // вплотную (≤2 блока): иначе выпавшее упадёт в нишу, к которой не подойти
-    const near = () => { const q = body.movement.position; return Math.hypot(target.x + 0.5 - q.x, target.y - q.y, target.z + 0.5 - q.z) <= 2.3; };
-    if (exposed() && near()) return true;
+  const exposed = () => N6.some(([a, b, c]) => open(target.x + a, target.y + b, target.z + c));
+  const isTarget = (c) => c.x === target.x && c.y === target.y && c.z === target.z;
+  // вплотную (≤2 блока): иначе выпавшее упадёт в нишу, к которой не подойти
+  const near = () => { const q = body.movement.position; return Math.hypot(target.x + 0.5 - q.x, target.y - q.y, target.z + 0.5 - q.z) <= 2.3; };
+  const digCell = async (c) => {
+    if (isTarget(c)) return;
+    const b = body.blockAt(c.x, c.y, c.z);
+    if (!b || AIR.test(b.name) || !b.solid) return;
+    if (danger(c.x, c.y, c.z)) throw new ActionError('Рядом лава — дальше копать опасно, остановился.');
+    await equipBestTool(body, b.name);
+    if (!(await body.dig(c))) throw new ActionError(`Не смог прокопать ${b.name} на пути`);
+  };
+  let stuck = 0;
+  for (let step = 0; step < 96 && !pal.interrupted; step++) {
+    if (near() && exposed()) return true;
+    // цель уже в руке (до 4 блоков) — дальше не идём, просто ломаем её
+    if (body.hands.inReach(target, 4.2) && exposed()) return true;
     const p = body.movement.position;
     const fx = Math.floor(p.x); const fy = Math.floor(p.y); const fz = Math.floor(p.z);
     const dx = target.x - fx; const dy = target.y - fy; const dz = target.z - fz;
@@ -117,21 +131,49 @@ export async function tunnelTo(pal, target) {
     const hz = hx === 0 ? Math.sign(dz) : 0;
     const vy = dy < 0 ? -1 : dy > 1 ? 1 : 0;
     const next = { x: fx + hx, y: fy + vy, z: fz + hz };
-    if (hx === 0 && hz === 0) next.y = fy + Math.sign(dy); // цель прямо под/над ботом
-    // копаем две клетки (ноги и голова) в следующей позиции; при подъёме — ещё и над головой
-    const cells = [next, { ...next, y: next.y + 1 }];
-    if (vy > 0) cells.push({ x: fx, y: fy + 2, z: fz });
+    const vertical = hx === 0 && hz === 0;
+    if (vertical) next.y = fy + Math.sign(dy || -1); // цель прямо под/над ботом
+    // проход высотой 2 в следующей клетке + место для головы при переходе:
+    // вниз — клетка над будущей головой (иначе бот упирается головой и стоит), вверх — над текущей головой
+    const cells = [{ ...next, y: next.y + 1 }, next];
+    if (vy < 0 && !vertical) cells.unshift({ ...next, y: fy + 1 });
+    if (vy > 0) cells.unshift({ x: fx, y: fy + 2, z: fz });
+    if (vertical && vy > 0) cells.unshift({ x: fx, y: fy + 2, z: fz });
     for (const c of cells) {
-      if (danger(c.x, c.y, c.z)) throw new ActionError('Рядом лава — дальше копать опасно, остановился.');
-      const b = body.blockAt(c.x, c.y, c.z);
-      if (!b || AIR.test(b.name) || !b.solid) continue;
-      if (c.x === target.x && c.y === target.y && c.z === target.z) return true;
-      await equipBestTool(body, b.name);
-      if (!(await body.dig(c))) throw new ActionError(`Не смог прокопать ${b.name} на пути`);
+      if (isTarget(c)) break; // дошли до цели — её ломает collectBlocks (с подбором дропа)
+      await digCell(c);
     }
+    if (cells.some(isTarget) && body.hands.inReach(target, 4.5)) return true;
+    // под ногами в новой клетке пустота — не падаем в яму/пещеру вслепую, проверяем лаву
+    if (danger(next.x, next.y - 1, next.z)) throw new ActionError('Под проходом лава — остановился.');
     await body.goto({ x: next.x + 0.5, y: next.y, z: next.z + 0.5 }, 0.6, 6000).catch(() => {});
+    const q = body.movement.position;
+    if (Math.floor(q.x) === fx && Math.floor(q.y) === fy && Math.floor(q.z) === fz) {
+      // не сдвинулся: расчищаем пошире (обе клетки над переходом) и пробуем ещё
+      if (++stuck >= 4) break;
+      await digCell({ x: next.x, y: Math.max(fy, next.y) + 1, z: next.z });
+      await digCell({ x: fx, y: fy + 2, z: fz }).catch(() => {});
+    } else stuck = 0;
   }
   return body.hands.inReach(target, 4.5) && exposed();
+}
+
+/** Соседние блоки той же жилы (руда, брёвна) — добываем их подряд, а не бегаем по всей округе. */
+function veinNeighbor(body, from, m) {
+  const p = body.movement.position;
+  let best = null; let bestD = Infinity;
+  for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+    if (!dx && !dy && !dz) continue;
+    const x = from.x + dx; const y = from.y + dy; const z = from.z + dz;
+    const b = body.blockAt(x, y, z);
+    if (!b || !m.test(b.name)) continue;
+    const d = Math.hypot(x + 0.5 - p.x, y + 0.5 - (p.y + 1), z + 0.5 - p.z);
+    if (d < bestD) { bestD = d; best = { x, y, z, name: b.name }; }
+  }
+  if (!best) return null;
+  const open = (x, y, z) => { const b = body.blockAt(x, y, z); return !b || AIR.test(b.name) || !b.solid; };
+  best.exposed = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(([a, b, c]) => open(best.x + a, best.y + b, best.z + c));
+  return best;
 }
 
 
@@ -201,20 +243,23 @@ export async function collectBlocks(pal, blockName, count) {
   count = Math.min(Math.max(1, Math.round(count || 1)), 64);
   let mined = 0; let lastError = '';
   const before = { ...body.inventory.summary() };
+  const m = blockMatcher(blockName);
+  let last = null; let fails = 0;
   for (let i = 0; i < count && !pal.interrupted; i++) {
-    let target = findBlocksNear(body, blockName, 24, 1)[0];
-    // открытого нет — ищем закрытый (руда в толще, земля под травой) и прокапываемся к нему
-    if (!target) target = findBlocksNear(body, blockName, 16, 1, { exposedOnly: false })[0];
-    if (!target) { lastError = `рядом нет «${blockName}» (искал в радиусе 24 и вглубь)`; break; }
+    // сначала — продолжение той же жилы рядом с только что добытым блоком
+    let target = last ? veinNeighbor(body, last, m) : null;
+    // один проход по кольцам от бота: и открытые, и закрытые (руда в толще камня); закрытый рядом лучше открытого далеко
+    if (!target) target = findBlocksNear(body, blockName, 48, 1, { exposedOnly: false })[0];
+    if (!target) { lastError = `рядом нет «${blockName}» (искал в радиусе 48 и на 48 вглубь)`; break; }
     try {
       if (!target.exposed) await tunnelTo(pal, target);
       await approach(pal, target);
       await equipBestTool(body, target.name);
       const ok = await body.dig(target);
-      if (!ok) { lastError = 'сервер не подтвердил ломание'; continue; }
-      mined++;
+      if (!ok) { lastError = 'сервер не подтвердил ломание'; last = null; if (++fails >= 4) break; i--; continue; }
+      mined++; fails = 0; last = target;
       await pickupDrops(pal, target, blockName);
-    } catch (e) { lastError = e.message; if (pal.interrupted) break; }
+    } catch (e) { lastError = e.message; last = null; if (pal.interrupted || ++fails >= 4) break; i--; }
   }
   if (!mined) throw new ActionError(`Не удалось добыть ${blockName}: ${lastError}`);
   await body.inventory.resync().catch(() => {});

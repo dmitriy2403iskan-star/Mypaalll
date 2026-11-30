@@ -90,7 +90,7 @@ export class BedrockBody extends EventEmitter {
       // RakNet в основном потоке: в worker-потоке не действует заплатка протокола (см. protocol.js),
       // и на телефоне лишний поток только тратит память
       useRaknetWorkers: false,
-      viewDistance: 6, // чанков вокруг — достаточно для поиска пути, бережём память телефона
+      viewDistance: 8, // чанков вокруг: хватает на поиск руды в радиусе 48, память телефона ещё терпит
     };
     if (o.version) options.version = o.version;
     if (o.realm) { options.realms = { realmName: o.realm }; delete options.host; delete options.port; }
